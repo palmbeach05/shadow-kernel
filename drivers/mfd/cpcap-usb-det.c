@@ -130,6 +130,7 @@ struct cpcap_usb_det_data {
 	struct wake_lock wake_lock;
 	unsigned char is_vusb_enabled;
 	unsigned char undetect_cnt;
+	unsigned char identify_retry;
 };
 
 static const char *accy_devices[] = {
@@ -399,6 +400,8 @@ extern void cpcap_musb_notifier_call(unsigned char event);
 
 static void notify_accy(struct cpcap_usb_det_data *data, enum cpcap_accy accy)
 {
+	data->identify_retry = 0;
+
 	if (cpcap_usb_det_debug > 1)
 		pr_info("cpcap_usb_det %s: accy=%s\n", __func__, accy_names[accy]);
 
@@ -532,6 +535,7 @@ static void detection_work(struct work_struct *work)
 			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_CHRG_CURR1);
 			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_SE1);
 			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_IDGND);
+			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_VBUSVLD);
 
 			/* Special handling of USB cable undetect. */
 			data->state = USB;
@@ -582,11 +586,23 @@ static void detection_work(struct work_struct *work)
 		} else if ((data->sense & CPCAP_BIT_VBUSVLD_S) &&
 				(data->usb_accy == CPCAP_ACCY_NONE)) {
 			data->state = CONFIG;
-			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_CHRG_DET);
-			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_DPI);
-			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_DMI);
-			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_SE1);
-			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_IDGND);
+			if (data->identify_retry++ < UNDETECT_TRIES) {
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_CHRG_DET);
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_DPI);
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_DMI);
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_SE1);
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_IDGND);
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_VBUSVLD);
+				schedule_delayed_work(&data->work,
+						      msecs_to_jiffies(100));
+			} else {
+				notify_accy(data, CPCAP_ACCY_NONE);
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_CHRG_DET);
+				cpcap_irq_unmask(data->cpcap,
+						 CPCAP_IRQ_CHRG_CURR1);
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_VBUSVLD);
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_IDFLOAT);
+			}
 
 		} else {
 			notify_accy(data, CPCAP_ACCY_NONE);
@@ -626,6 +642,7 @@ static void detection_work(struct work_struct *work)
 					       CPCAP_IRQ_CHRG_CURR1);
 				cpcap_irq_mask(data->cpcap, CPCAP_IRQ_SE1);
 				cpcap_irq_mask(data->cpcap, CPCAP_IRQ_IDGND);
+				cpcap_irq_mask(data->cpcap, CPCAP_IRQ_VBUSVLD);
 				data->state = USB;
 				schedule_delayed_work(&data->work,
 						      msecs_to_jiffies(100));
@@ -640,6 +657,7 @@ static void detection_work(struct work_struct *work)
 			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_CHRG_CURR1);
 			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_SE1);
 			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_IDGND);
+			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_VBUSVLD);
 		}
 		break;
 
