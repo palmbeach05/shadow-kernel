@@ -25,6 +25,7 @@
 #include <linux/tty.h>
 
 #include <linux/seq_file.h>
+#include <linux/sched.h>
 #include <linux/skbuff.h>
 
 #include <linux/ti_wilink_st.h>
@@ -105,6 +106,9 @@ int st_int_write(struct st_data_s *st_gdata,
  */
 static void st_send_frame(unsigned char chnl_id, struct st_data_s *st_gdata)
 {
+	struct st_proto_s *second;
+	struct sk_buff *copy = NULL;
+
 	pr_debug(" %s(prot:%d) ", __func__, chnl_id);
 
 	if (unlikely
@@ -114,6 +118,12 @@ static void st_send_frame(unsigned char chnl_id, struct st_data_s *st_gdata)
 			   chnl_id);
 		kfree_skb(st_gdata->rx_skb);
 		return;
+	}
+	second = st_gdata->secondary[chnl_id];
+	if (second && second->recv) {
+		copy = skb_copy(st_gdata->rx_skb, GFP_ATOMIC);
+		if (!copy)
+			pr_err("shared stack %d: no mem for copy", chnl_id);
 	}
 	/*
 	 * this cannot fail
@@ -128,11 +138,16 @@ static void st_send_frame(unsigned char chnl_id, struct st_data_s *st_gdata)
 			     != 0)) {
 			pr_err(" proto stack %d's ->recv failed", chnl_id);
 			kfree_skb(st_gdata->rx_skb);
-			return;
+		}
+		if (copy && second->recv(second->priv_data, copy) != 0) {
+			pr_err(" shared stack %d's ->recv failed", chnl_id);
+			kfree_skb(copy);
 		}
 	} else {
 		pr_err(" proto stack %d's ->recv null", chnl_id);
 		kfree_skb(st_gdata->rx_skb);
+		if (copy)
+			kfree_skb(copy);
 	}
 	return;
 }
@@ -574,19 +589,28 @@ long st_claim_bt_channels(enum st_bt_owner owner)
 		pr_info("TI ST FM owns the controller; rejecting %s",
 			st_bt_owner_name(owner));
 		err = -EBUSY;
-	} else if (st_gdata->bt_owner == owner) {
-		pr_err("TI ST Bluetooth channels already owned by %s",
-		       st_bt_owner_name(owner));
+	} else if (st_gdata->bt_owner == owner ||
+		   st_gdata->bt_owner2 == owner) {
+		pr_err("TI ST Bluetooth channels already owned by %s; "
+		       "%s[%d] rejected",
+		       st_bt_owner_name(owner), current->comm,
+		       task_pid_nr(current));
 		err = -EALREADY;
-	} else if (st_gdata->bt_owner != ST_BT_OWNER_NONE) {
-		pr_info("TI ST Bluetooth channels owned by %s; rejecting %s",
-			st_bt_owner_name(st_gdata->bt_owner),
-			st_bt_owner_name(owner));
-		err = -EBUSY;
-	} else {
+	} else if (st_gdata->bt_owner == ST_BT_OWNER_NONE) {
 		st_gdata->bt_owner = owner;
 		pr_info("TI ST Bluetooth channels acquired by %s",
 			st_bt_owner_name(owner));
+	} else if (st_gdata->bt_owner2 == ST_BT_OWNER_NONE) {
+		st_gdata->bt_owner2 = owner;
+		pr_info("TI ST Bluetooth channels shared: %s alongside %s",
+			st_bt_owner_name(owner),
+			st_bt_owner_name(st_gdata->bt_owner));
+	} else {
+		pr_info("TI ST Bluetooth channels busy; rejecting %s "
+			"(%s[%d])",
+			st_bt_owner_name(owner), current->comm,
+			task_pid_nr(current));
+		err = -EBUSY;
 	}
 	spin_unlock_irqrestore(&st_gdata->lock, flags);
 
@@ -605,15 +629,28 @@ long st_release_bt_channels(enum st_bt_owner owner)
 		return -ENODEV;
 
 	spin_lock_irqsave(&st_gdata->lock, flags);
-	if (st_gdata->bt_owner != owner) {
-		pr_err("TI ST Bluetooth channel release by %s rejected; owner is %s",
-		       st_bt_owner_name(owner),
-		       st_bt_owner_name(st_gdata->bt_owner));
-		err = -EINVAL;
-	} else {
-		st_gdata->bt_owner = ST_BT_OWNER_NONE;
-		pr_info("TI ST Bluetooth channels released by %s",
+	if (st_gdata->bt_owner == owner) {
+		if (st_gdata->bt_owner2 != ST_BT_OWNER_NONE) {
+			st_gdata->bt_owner = st_gdata->bt_owner2;
+			st_gdata->bt_owner2 = ST_BT_OWNER_NONE;
+			pr_info("TI ST Bluetooth channels handed over to %s",
+				st_bt_owner_name(st_gdata->bt_owner));
+		} else {
+			st_gdata->bt_owner = ST_BT_OWNER_NONE;
+			pr_info("TI ST Bluetooth channels released by %s",
+				st_bt_owner_name(owner));
+		}
+	} else if (st_gdata->bt_owner2 == owner) {
+		st_gdata->bt_owner2 = ST_BT_OWNER_NONE;
+		pr_info("TI ST Bluetooth channels released by shared %s",
 			st_bt_owner_name(owner));
+	} else {
+		pr_err("TI ST Bluetooth channel release by %s rejected; "
+		       "owner is %s (%s[%d])",
+		       st_bt_owner_name(owner),
+		       st_bt_owner_name(st_gdata->bt_owner), current->comm,
+		       task_pid_nr(current));
+		err = -EINVAL;
 	}
 	spin_unlock_irqrestore(&st_gdata->lock, flags);
 
@@ -647,28 +684,68 @@ long st_register(struct st_proto_s *new_proto)
 	}
 
 	if (st_gdata->is_registered[new_proto->chnl_id] == true) {
-		pr_err("chnl_id %d already registered", new_proto->chnl_id);
+		/*
+		 * The other Bluetooth HCI frontend may attach beside the
+		 * current owner of channels 0x01..0x04. Received packets
+		 * are copied to both in st_send_frame().
+		 */
+		if (new_proto->chnl_id >= 0x01 &&
+		    new_proto->chnl_id <= 0x04 &&
+		    st_gdata->list[new_proto->chnl_id] != new_proto &&
+		    st_gdata->secondary[new_proto->chnl_id] == NULL) {
+			spin_lock_irqsave(&st_gdata->lock, flags);
+			if (st_gdata->fm_users) {
+				pr_info("TI ST FM owns the controller; "
+					"rejecting channel %d (%s[%d])",
+					new_proto->chnl_id, current->comm,
+					task_pid_nr(current));
+				spin_unlock_irqrestore(&st_gdata->lock,
+						       flags);
+				return -EBUSY;
+			}
+			if (st_gdata->secondary[new_proto->chnl_id] != NULL) {
+				spin_unlock_irqrestore(&st_gdata->lock,
+						       flags);
+				return -EALREADY;
+			}
+			st_gdata->secondary[new_proto->chnl_id] = new_proto;
+			new_proto->write = st_write;
+			pr_info("chnl_id %d shared: %s[%d] attached beside "
+				"owner\n", new_proto->chnl_id,
+				current->comm, task_pid_nr(current));
+			spin_unlock_irqrestore(&st_gdata->lock, flags);
+			return 0;
+		}
+		pr_err("chnl_id %d already registered; %s[%d] rejected",
+		       new_proto->chnl_id, current->comm,
+		       task_pid_nr(current));
 		return -EALREADY;
 	}
 
 	/* can be from process context only */
 	spin_lock_irqsave(&st_gdata->lock, flags);
 	if (st_gdata->is_registered[new_proto->chnl_id] == true) {
-		pr_err("chnl_id %d already registered", new_proto->chnl_id);
+		pr_err("chnl_id %d already registered; %s[%d] rejected",
+		       new_proto->chnl_id, current->comm,
+		       task_pid_nr(current));
 		spin_unlock_irqrestore(&st_gdata->lock, flags);
 		return -EALREADY;
 	}
 	if (new_proto->chnl_id == ST_FM_CHANNEL) {
 		if (st_gdata->bt_owner != ST_BT_OWNER_NONE) {
-			pr_info("TI ST Bluetooth owns the controller; rejecting FM");
+			pr_info("TI ST Bluetooth owns the controller; "
+				"rejecting FM (%s[%d])",
+				current->comm, task_pid_nr(current));
 			spin_unlock_irqrestore(&st_gdata->lock, flags);
 			return -EBUSY;
 		}
 		st_gdata->fm_users++;
 	} else if (new_proto->chnl_id >= 0x01 &&
 		   new_proto->chnl_id <= 0x04 && st_gdata->fm_users) {
-		pr_info("TI ST FM owns the controller; rejecting Bluetooth channel %d",
-			new_proto->chnl_id);
+		pr_info("TI ST FM owns the controller; rejecting Bluetooth "
+			"channel %d (%s[%d])",
+			new_proto->chnl_id, current->comm,
+			task_pid_nr(current));
 		spin_unlock_irqrestore(&st_gdata->lock, flags);
 		return -EBUSY;
 	}
@@ -791,11 +868,32 @@ long st_unregister(struct st_proto_s *proto)
 		spin_unlock_irqrestore(&st_gdata->lock, flags);
 		return -EPROTONOSUPPORT;
 	}
-	if (st_gdata->list[proto->chnl_id] != proto) {
-		pr_err("chnl_id %d unregister attempted by non-owner",
-		       proto->chnl_id);
+	if (st_gdata->list[proto->chnl_id] != proto &&
+	    st_gdata->secondary[proto->chnl_id] != proto) {
+		pr_err("chnl_id %d unregister attempted by non-owner (%s[%d])",
+		       proto->chnl_id, current->comm, task_pid_nr(current));
 		spin_unlock_irqrestore(&st_gdata->lock, flags);
 		return -EINVAL;
+	}
+	if (st_gdata->secondary[proto->chnl_id] == proto) {
+		/* shared frontend goes away; primary keeps the channel */
+		st_gdata->secondary[proto->chnl_id] = NULL;
+		pr_info("chnl_id %d: shared frontend %s[%d] detached\n",
+			proto->chnl_id, current->comm,
+			task_pid_nr(current));
+		spin_unlock_irqrestore(&st_gdata->lock, flags);
+		return 0;
+	}
+	if (st_gdata->secondary[proto->chnl_id] != NULL) {
+		/* primary goes away; the shared frontend takes over */
+		st_gdata->list[proto->chnl_id] =
+			st_gdata->secondary[proto->chnl_id];
+		st_gdata->secondary[proto->chnl_id] = NULL;
+		pr_info("chnl_id %d: shared frontend promoted (%s[%d])\n",
+			proto->chnl_id, current->comm,
+			task_pid_nr(current));
+		spin_unlock_irqrestore(&st_gdata->lock, flags);
+		return 0;
 	}
 
 	if (st_gdata->protos_registered)
@@ -908,6 +1006,7 @@ static void st_tty_close(struct tty_struct *tty)
 		if (st_gdata->is_registered[i] == true)
 			pr_err("%d not un-registered", i);
 		st_gdata->list[i] = NULL;
+		st_gdata->secondary[i] = NULL;
 		st_gdata->is_registered[i] = false;
 	}
 	st_gdata->protos_registered = 0;
