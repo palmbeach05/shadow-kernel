@@ -2032,7 +2032,13 @@ int __init isp_preview_init(void)
 	params->gtable.greentable = greengamma_table;
 	params->gtable.redtable = redgamma_table;
 	params->wbal.dgain = FLR_WBAL_DGAIN;
-	if (omap_rev() > OMAP3430_REV_ES1_0) {
+	/*
+	 * The _ES1 coefficients are the workaround set for ES1.0 silicon
+	 * only; they drive blue much harder than red (0x39 vs 0x23) and
+	 * leave a blue cast on ES2.0/OMAP3630 Preview output. Use them on
+	 * ES1.0 and the standard set on everything newer.
+	 */
+	if (omap_rev() == OMAP3430_REV_ES1_0) {
 		params->wbal.coef0 = FLR_WBAL_COEF0_ES1;
 		params->wbal.coef1 = FLR_WBAL_COEF1_ES1;
 		params->wbal.coef2 = FLR_WBAL_COEF2_ES1;
