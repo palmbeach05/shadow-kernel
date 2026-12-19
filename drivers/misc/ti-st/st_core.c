@@ -683,17 +683,21 @@ long st_register(struct st_proto_s *new_proto)
 		return -EPROTONOSUPPORT;
 	}
 
+	/* can be from process context only */
+	spin_lock_irqsave(&st_gdata->lock, flags);
 	if (st_gdata->is_registered[new_proto->chnl_id] == true) {
 		/*
 		 * The other Bluetooth HCI frontend may attach beside the
-		 * current owner of channels 0x01..0x04. Received packets
-		 * are copied to both in st_send_frame().
+		 * current owner of channels 0x01..0x04, but only after
+		 * registration has completed. Received packets are copied
+		 * to both in st_send_frame().
 		 */
 		if (new_proto->chnl_id >= 0x01 &&
 		    new_proto->chnl_id <= 0x04 &&
 		    st_gdata->list[new_proto->chnl_id] != new_proto &&
-		    st_gdata->secondary[new_proto->chnl_id] == NULL) {
-			spin_lock_irqsave(&st_gdata->lock, flags);
+		    st_gdata->secondary[new_proto->chnl_id] == NULL &&
+		    !test_bit(ST_REG_IN_PROGRESS, &st_gdata->st_state) &&
+		    !test_bit(ST_REG_PENDING, &st_gdata->st_state)) {
 			if (st_gdata->fm_users) {
 				pr_info("TI ST FM owns the controller; "
 					"rejecting channel %d (%s[%d])",
@@ -703,11 +707,6 @@ long st_register(struct st_proto_s *new_proto)
 						       flags);
 				return -EBUSY;
 			}
-			if (st_gdata->secondary[new_proto->chnl_id] != NULL) {
-				spin_unlock_irqrestore(&st_gdata->lock,
-						       flags);
-				return -EALREADY;
-			}
 			st_gdata->secondary[new_proto->chnl_id] = new_proto;
 			new_proto->write = st_write;
 			pr_info("chnl_id %d shared: %s[%d] attached beside "
@@ -716,15 +715,6 @@ long st_register(struct st_proto_s *new_proto)
 			spin_unlock_irqrestore(&st_gdata->lock, flags);
 			return 0;
 		}
-		pr_err("chnl_id %d already registered; %s[%d] rejected",
-		       new_proto->chnl_id, current->comm,
-		       task_pid_nr(current));
-		return -EALREADY;
-	}
-
-	/* can be from process context only */
-	spin_lock_irqsave(&st_gdata->lock, flags);
-	if (st_gdata->is_registered[new_proto->chnl_id] == true) {
 		pr_err("chnl_id %d already registered; %s[%d] rejected",
 		       new_proto->chnl_id, current->comm,
 		       task_pid_nr(current));
