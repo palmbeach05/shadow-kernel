@@ -843,22 +843,37 @@ static int cpcap_usb_det_suspend(struct platform_device *pdev,
 
 	/* VBUSVLD cannot be unmasked when entering suspend. If left
 	 * unmasked, a false interrupt will be received, keeping the
-	 * device out of suspend. The interrupt does not need to be
-	 * unmasked when resuming from suspend since the use case
-	 * for having the interrupt unmasked is over.
+	 * device out of suspend. cpcap_usb_det_resume() unmasks it
+	 * and runs detection again.
 	 */
 	cpcap_irq_mask(data->cpcap, CPCAP_IRQ_VBUSVLD);
 
 	return 0;
 }
+
+static int cpcap_usb_det_resume(struct platform_device *pdev)
+{
+	struct cpcap_usb_det_data *data = platform_get_drvdata(pdev);
+
+	/* Keep VBUSVLD masked for factory and OTG states, where reverse
+	 * mode or the factory cable can raise it.
+	 */
+	if ((data->state != FACTORY) && (data->state != USB_DEVICE))
+		cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_VBUSVLD);
+	schedule_delayed_work(&data->work, 0);
+
+	return 0;
+}
 #else
 #define cpcap_usb_det_suspend NULL
+#define cpcap_usb_det_resume NULL
 #endif
 
 static struct platform_driver cpcap_usb_det_driver = {
 	.probe		= cpcap_usb_det_probe,
 	.remove		= __exit_p(cpcap_usb_det_remove),
 	.suspend	= cpcap_usb_det_suspend,
+	.resume		= cpcap_usb_det_resume,
 	.driver		= {
 		.name	= "cpcap_usb_det",
 		.owner	= THIS_MODULE,
