@@ -18,11 +18,13 @@
 #include <linux/regulator/machine.h>
 #include <linux/spi/cpcap.h>
 #include <linux/spi/spi.h>
+#include <linux/string.h>
 #include <plat/mcspi.h>
 #include <plat/gpio.h>
 #include <plat/mux.h>
 #include <plat/resource.h>
 #include <plat/omap34xx.h>
+#include <plat/board-mapphone.h>
 
 #ifdef CONFIG_ARM_OF
 #include <mach/dt_path.h>
@@ -478,7 +480,6 @@ static struct cpcap_platform_data mapphone_cpcap_data = {
 	.ac_changed = NULL,
 	.batt_changed = batt_changed,
 	.usb_changed = NULL,
-	.is_umts = 0,
 };
 
 static struct spi_board_info mapphone_spi_board_info[] __initdata = {
@@ -597,18 +598,6 @@ static void __init cpcap_of_init(void)
 	int size, unit_size, i, count;
 	struct device_node *node;
 	const void *prop;
-	struct device_node *bp_node;
-	const void *bp_prop;
-	char *cpcap_bp_model = "CDMA";
-
-	bp_node = of_find_node_by_path(DT_PATH_CHOSEN);
-	if (bp_node) {
-		bp_prop = of_get_property(bp_node, DT_PROP_CHOSEN_BP, NULL);
-		if (bp_prop)
-			cpcap_bp_model = (char *)bp_prop;
-
-		of_node_put(bp_node);
-	}
 
 	node = of_find_node_by_path(DT_PATH_CPCAP);
 	if (node == NULL) {
@@ -696,6 +685,8 @@ void __init mapphone_spi_init(void)
 	int irq;
 	int ret;
 	int i;
+
+	mapphone_cpcap_data.is_umts = is_cdma_phone() ? 0 : 1;
 
 #ifdef CONFIG_ARM_OF
 	cpcap_of_init();

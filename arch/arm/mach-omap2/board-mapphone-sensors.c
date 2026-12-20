@@ -1115,7 +1115,6 @@ void __init mapphone_sensors_init(void)
 	if (mapphone_lvibrator_devtree()) {
 		if (linear_vib_only == 1)
 			vib_pwm_data.device_name = "vibrator";
-	if (mapphone_lvibrator_devtree())
 		platform_device_register(&mapphone_vib_pwm);
 	}
 	if (linear_vib_only == 0) {
