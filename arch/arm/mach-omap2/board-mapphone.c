@@ -151,18 +151,8 @@ static struct cpuidle_params mapphone_cpuidle_params_table[] = {
 	{0, 10000, 30000, 300000},
 };
 
-static struct omap_uart_config mapphone_uart_config __initdata = {
-	.enabled_uarts = ((1 << 0) | (1 << 1) | (1 << 2)),
-};
-
-static struct omap_board_config_kernel mapphone_config[] __initdata = {
-	{OMAP_TAG_UART,		&mapphone_uart_config },
-};
-
 static void __init mapphone_init_irq(void)
 {
-	omap_board_config = mapphone_config;
-	omap_board_config_size = ARRAY_SIZE(mapphone_config);
 	omap2_init_common_hw(JEDEC_JESD209A_sdrc_params,
 		JEDEC_JESD209A_sdrc_params,
 		omap3630_mpu_rate_table,
@@ -1512,7 +1502,7 @@ static void __init mapphone_serial_init(void)
 				DT_HIGH_LEVEL_FEATURE_HEADSET_UART_EN, NULL);
 		if (NULL != dt_prop)
 			if (*(u8 *)dt_prop == 0)
-				mapphone_uart_config.enabled_uarts &= ~(1 << 2);
+				omap_uart_disable_port(2);
 
 		of_node_put(dt_node);
 	}
