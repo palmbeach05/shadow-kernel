@@ -151,8 +151,18 @@ static struct cpuidle_params mapphone_cpuidle_params_table[] = {
 	{0, 10000, 30000, 300000},
 };
 
+static struct omap_uart_config mapphone_uart_config __initdata = {
+	.enabled_uarts = ((1 << 0) | (1 << 1) | (1 << 2)),
+};
+
+static struct omap_board_config_kernel mapphone_config[] __initdata = {
+	{OMAP_TAG_UART,		&mapphone_uart_config },
+};
+
 static void __init mapphone_init_irq(void)
 {
+	omap_board_config = mapphone_config;
+	omap_board_config_size = ARRAY_SIZE(mapphone_config);
 	omap2_init_common_hw(JEDEC_JESD209A_sdrc_params,
 		JEDEC_JESD209A_sdrc_params,
 		omap3630_mpu_rate_table,
@@ -208,14 +218,6 @@ static int __init mapphone_audio_init(void)
 
 	return 0;
 }
-
-static struct omap_uart_config mapphone_uart_config __initdata = {
-	.enabled_uarts = ((1 << 0) | (1 << 1) | (1 << 2)),
-};
-
-static struct omap_board_config_kernel mapphone_config[] __initdata = {
-	{OMAP_TAG_UART,		&mapphone_uart_config },
-};
 
 int mapphone_touch_reset(void)
 {
@@ -2113,9 +2115,6 @@ static void __init mapphone_init(void)
 {
 	int ret = 0;
 	struct kobject *properties_kobj = NULL;
-
-	omap_board_config = mapphone_config;
-	omap_board_config_size = ARRAY_SIZE(mapphone_config);
 
 	properties_kobj = kobject_create_and_add("board_properties", NULL);
 	if (properties_kobj)
