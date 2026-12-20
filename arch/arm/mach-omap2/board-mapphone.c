@@ -78,14 +78,8 @@
 
 #ifdef CONFIG_VIDEO_OMAP3
 #include <media/v4l2-int-device.h>
-#if defined(CONFIG_VIDEO_MT9P012) || defined(CONFIG_VIDEO_MT9P012_MODULE)
-#include <media/mt9p012.h>
-#endif
 #if defined(CONFIG_VIDEO_OV8810) || defined(CONFIG_VIDEO_OV8810_MODULE)
 #include <media/ov8810.h>
-#endif
-#if defined(CONFIG_VIDEO_CAM_ISE) || defined(CONFIG_VIDEO_CAM_ISE_MODULE)
-#include <media/camise.h>
 #endif
 #ifdef CONFIG_VIDEO_OMAP3_HPLENS
 #include <../drivers/media/video/hplens.h>
@@ -1253,12 +1247,6 @@ static struct i2c_board_info __initdata
 		.platform_data = &mapphone_camera_flash_3554,
 	},
 
-#if defined(CONFIG_VIDEO_MT9P012) || defined(CONFIG_VIDEO_MT9P012_MODULE)
-	{
-		I2C_BOARD_INFO("mt9p012", 0x36),
-		.platform_data = &mapphone_mt9p012_platform_data,
-	},
-#endif
 #if defined(CONFIG_VIDEO_OV8810) || defined(CONFIG_VIDEO_OV8810_MODULE)
 	{
 		I2C_BOARD_INFO("ov8810", OV8810_I2C_ADDR),
@@ -1274,12 +1262,6 @@ static struct i2c_board_info __initdata
 #ifdef CONFIG_HDMI_TDA19989
 	{
 		I2C_BOARD_INFO("tda19989", 0x70),
-	},
-#endif
-#if defined(CONFIG_VIDEO_CAM_ISE)
-	{
-		I2C_BOARD_INFO("camise", CAMISE_I2C_ADDR),
-		.platform_data = &mapphone_camise_platform_data,
 	},
 #endif
 	/* LM3559 must be the last element in the array,

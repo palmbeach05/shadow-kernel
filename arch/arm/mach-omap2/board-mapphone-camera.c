@@ -41,10 +41,6 @@
 #include <../drivers/media/video/isp/ispreg.h>
 #include <../drivers/media/video/isp/isp.h>
 #include <../drivers/media/video/isp/ispcsi2.h>
-#if defined(CONFIG_VIDEO_MT9P012) || defined(CONFIG_VIDEO_MT9P012_MODULE)
-#include <media/mt9p012.h>
-#define MT9P012_XCLK_48MHZ		48000000
-#endif
 #if defined(CONFIG_VIDEO_OV8810) || defined(CONFIG_VIDEO_OV8810_MODULE)
 #include <media/ov8810.h>
 #if defined(CONFIG_LEDS_FLASH_RESET)
@@ -63,22 +59,6 @@
 #define OV8810_CSI2_PHY_TCLK_MISS	1
 #define OV8810_CSI2_PHY_TCLK_SETTLE	14
 #define OV8810_XCLK_27MHZ			27000000
-#endif
-
-#if defined(CONFIG_VIDEO_OV5650) || defined(CONFIG_VIDEO_OV5650_MODULE)
-#include <media/ov5650.h>
-#define OV5650_CSI2_CLOCK_POLARITY	0	/* +/- pin order */
-#define OV5650_CSI2_DATA0_POLARITY	0	/* +/- pin order */
-#define OV5650_CSI2_DATA1_POLARITY	0	/* +/- pin order */
-#define OV5650_CSI2_CLOCK_LANE		1	 /* Clock lane position: 1 */
-#define OV5650_CSI2_DATA0_LANE		2	 /* Data0 lane position: 2 */
-#define OV5650_CSI2_DATA1_LANE		3	 /* Data1 lane position: 3 */
-#define OV5650_CSI2_PHY_THS_TERM	1
-#define OV5650_CSI2_PHY_THS_SETTLE	21
-#define OV5650_CSI2_PHY_TCLK_TERM	0
-#define OV5650_CSI2_PHY_TCLK_MISS	1
-#define OV5650_CSI2_PHY_TCLK_SETTLE	14
-#define OV5650_XCLK_27MHZ		27000000
 #endif
 
 #ifdef CONFIG_VIDEO_OMAP3_HPLENS
