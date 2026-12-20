@@ -78,6 +78,12 @@
 
 #ifdef CONFIG_VIDEO_OMAP3
 #include <media/v4l2-int-device.h>
+#if defined(CONFIG_VIDEO_MT9P012) || defined(CONFIG_VIDEO_MT9P012_MODULE)
+#include <media/mt9p012.h>
+#endif
+#if defined(CONFIG_VIDEO_CAM_ISE) || defined(CONFIG_VIDEO_CAM_ISE_MODULE)
+#include <media/camise.h>
+#endif
 #if defined(CONFIG_VIDEO_OV8810) || defined(CONFIG_VIDEO_OV8810_MODULE)
 #include <media/ov8810.h>
 #endif
@@ -104,9 +110,11 @@
 #define MAPPHONE_APWAKE_TRIGGER_GPIO	141
 #define MAPPHONE_AIRC_INT_GPIO		180
 #define MAPPHONE_LM_3530_INT_GPIO	29
+#define MAPPHONE_DEFY_LM_3530_INT_GPIO	92
 #define MAPPHONE_AKM8973_INT_GPIO	175
 #define MAPPHONE_POWER_OFF_GPIO		176
 #define MAPPHONE_BT_RESET_GPIO		179 //get_gpio_by_name("bt_reset_b")
+#define MAPPHONE_DEFY_BT_RESET_GPIO	21
 #define WILINK_UART_DEV_NAME		"/dev/ttyS1"
 
 /* CPCAP Defines */
@@ -144,6 +152,26 @@ static struct cpuidle_params mapphone_cpuidle_params_table[] = {
 	/* C7 */
 	{0, 10000, 30000, 300000},
 };
+
+/* Platform device for the SIM driver (UMTS/Defy only) */
+static struct platform_device sim_device = {
+	.name = "sim",
+	.id = 1,
+};
+
+bool is_sim_available(void)
+{
+	return is_cdma_phone() ? 0 : 1;
+}
+EXPORT_SYMBOL(is_sim_available);
+
+static void __init mapphone_sim_init(void)
+{
+	if (is_cdma_phone())
+		return;
+	if (platform_device_register(&sim_device))
+		printk(KERN_ERR " SIM device registration failed.\n");
+}
 
 static void __init mapphone_init_irq(void)
 {
@@ -634,7 +662,8 @@ static struct lm3530_platform_data omap3430_als_light_data;
 
 static void __init mapphone_als_init(void)
 {
-	int lm3530_int_gpio = MAPPHONE_LM_3530_INT_GPIO;
+	int lm3530_int_gpio = is_cdma_phone() ? MAPPHONE_LM_3530_INT_GPIO :
+						MAPPHONE_DEFY_LM_3530_INT_GPIO;
 	int lm3530_reset_gpio;
 #ifdef CONFIG_ARM_OF
 	struct device_node *als_node;
@@ -789,11 +818,11 @@ static void __init mapphone_als_init(void)
 	lm3530_int_gpio = get_gpio_by_name("lm3530_int");
 	if (lm3530_int_gpio < 0) {
 		printk(KERN_DEBUG"mapphone_als_init: cann't get lm3530_int from device_tree\n");
-		lm3530_int_gpio = MAPPHONE_LM_3530_INT_GPIO;
-	} else {
-		mapphone_i2c_bus1_master_board_info[1].irq =
-				 OMAP_GPIO_IRQ(lm3530_int_gpio);
+		lm3530_int_gpio = is_cdma_phone() ? MAPPHONE_LM_3530_INT_GPIO :
+						MAPPHONE_DEFY_LM_3530_INT_GPIO;
 	}
+	mapphone_i2c_bus1_master_board_info[1].irq =
+			 OMAP_GPIO_IRQ(lm3530_int_gpio);
 	lm3530_reset_gpio = get_gpio_by_name("lm3530_reset");
 	if (lm3530_int_gpio >= 0) {
 		gpio_request(lm3530_reset_gpio, "LED reset");
@@ -1247,6 +1276,12 @@ static struct i2c_board_info __initdata
 		.platform_data = &mapphone_camera_flash_3554,
 	},
 
+#if defined(CONFIG_VIDEO_MT9P012) || defined(CONFIG_VIDEO_MT9P012_MODULE)
+	{
+		I2C_BOARD_INFO("mt9p012", 0x36),
+		.platform_data = &mapphone_mt9p012_platform_data,
+	},
+#endif
 #if defined(CONFIG_VIDEO_OV8810) || defined(CONFIG_VIDEO_OV8810_MODULE)
 	{
 		I2C_BOARD_INFO("ov8810", OV8810_I2C_ADDR),
@@ -1257,6 +1292,12 @@ static struct i2c_board_info __initdata
 	{
 		I2C_BOARD_INFO("HP_GEN_LENS", 0x04),
 		.platform_data = &mapphone_hplens_platform_data,
+	},
+#endif
+#ifdef CONFIG_VIDEO_CAM_ISE
+	{
+		I2C_BOARD_INFO("camise", CAMISE_I2C_ADDR),
+		.platform_data = &mapphone_camise_platform_data,
 	},
 #endif
 #ifdef CONFIG_HDMI_TDA19989
@@ -1506,18 +1547,22 @@ static void __init mapphone_serial_init(void)
 		of_node_put(dt_node);
 	}
 
-	omap_cfg_reg(AA8_34XX_UART1_TX);
-	omap_cfg_reg(Y8_34XX_UART1_RX);
-	omap_cfg_reg(AA9_34XX_UART1_RTS);
-	omap_cfg_reg(W8_34XX_UART1_CTS);
-	omap_cfg_reg(AA25_34XX_UART2_TX);
-	omap_cfg_reg(AD25_34XX_UART2_RX);
-	omap_cfg_reg(AB25_34XX_UART2_RTS);
-	omap_cfg_reg(AB26_34XX_UART2_CTS);
-	bpwake_strobe_gpio = get_gpio_by_name("ipc_bpwake_strobe");
-	if (bpwake_strobe_gpio < 0)
-		bpwake_strobe_gpio = MAPPHONE_BPWAKE_STROBE_GPIO;
-	omap_serial_init(bpwake_strobe_gpio, 0x01);
+	if (is_cdma_phone()) {
+		omap_cfg_reg(AA8_34XX_UART1_TX);
+		omap_cfg_reg(Y8_34XX_UART1_RX);
+		omap_cfg_reg(AA9_34XX_UART1_RTS);
+		omap_cfg_reg(W8_34XX_UART1_CTS);
+		omap_cfg_reg(AA25_34XX_UART2_TX);
+		omap_cfg_reg(AD25_34XX_UART2_RX);
+		omap_cfg_reg(AB25_34XX_UART2_RTS);
+		omap_cfg_reg(AB26_34XX_UART2_CTS);
+		bpwake_strobe_gpio = get_gpio_by_name("ipc_bpwake_strobe");
+		if (bpwake_strobe_gpio < 0)
+			bpwake_strobe_gpio = MAPPHONE_BPWAKE_STROBE_GPIO;
+		omap_serial_init(bpwake_strobe_gpio, 0x01);
+	} else {
+		omap_serial_init(0, 0);
+	}
 }
 
 static struct prm_setup_vc mapphone_prm_setup = {
@@ -1730,8 +1775,10 @@ static void mapphone_pm_init(void)
 			CPCAP_SMPS_VOL_OPP2, 0x2E);
 
 	/* Configure BP <-> AP wake pins */
-	omap_cfg_reg(AA21_34XX_GPIO157_OUT);
-	omap_cfg_reg(AE6_34XX_GPIO141_DOWN);
+	if (is_cdma_phone()) {
+		omap_cfg_reg(AA21_34XX_GPIO157_OUT);
+		omap_cfg_reg(AE6_34XX_GPIO141_DOWN);
+	}
 
 	if (reset_status == COLDRESET)
 		mapphone_pm_set_reset(1);
@@ -1740,8 +1787,10 @@ static void mapphone_pm_init(void)
 
 	register_reboot_notifier(&mapphone_pm_reboot_notifier);
 
-	platform_device_register(&mapphone_bpwake_device);
-	platform_driver_register(&mapphone_bpwake_driver);
+	if (is_cdma_phone()) {
+		platform_device_register(&mapphone_bpwake_device);
+		platform_driver_register(&mapphone_bpwake_driver);
+	}
 }
 
 static int mapphone_pm_reboot_call(struct notifier_block *this,
@@ -2100,6 +2149,18 @@ static struct platform_driver cpcap_charger_connected_driver = {
 };
 
 
+#if defined(CONFIG_BT_WILINK) || defined (CONFIG_BT_WILINK_MODULE)
+static void __init mapphone_wilink_init(void)
+{
+	int bt_gpio = get_gpio_by_name("bt_reset_b");
+
+	if (bt_gpio < 0)
+		bt_gpio = is_cdma_phone() ? MAPPHONE_BT_RESET_GPIO :
+					    MAPPHONE_DEFY_BT_RESET_GPIO;
+	wilink_pdata.nshutdown_gpio = bt_gpio;
+}
+#endif
+
 static void __init mapphone_init(void)
 {
 	int ret = 0;
@@ -2120,7 +2181,8 @@ static void __init mapphone_init(void)
 	activate_emu_uart();
 #endif
 	mapphone_gpio_mapping_init();
-	mapphone_mdm_ctrl_init();
+	if (is_cdma_phone())
+		mapphone_mdm_ctrl_init();
 	mapphone_spi_init();
 	mapphone_cpcap_client_init();
 	mapphone_serial_init();
@@ -2129,12 +2191,14 @@ static void __init mapphone_init(void)
 	mapphone_sensors_init();
 	mapphone_camera_init();
 	mapphone_touch_init();
-	mapphone_audio_init();
+	if (is_cdma_phone())
+		mapphone_audio_init();
 	usb_musb_init(&musb_board_data);
 	mapphone_ehci_init();
 	mapphone_pm_init();
 	omap_hdq_init();
 #if defined(CONFIG_BT_WILINK) || defined (CONFIG_BT_WILINK_MODULE) 
+	mapphone_wilink_init();
 	platform_add_devices(mapphone_devices, ARRAY_SIZE(mapphone_devices));
 #else
 	mapphone_bt_init();
@@ -2143,6 +2207,7 @@ static void __init mapphone_init(void)
 	mapphone_hsmmc_init();
 	mapphone_sgx_init();
 	mapphone_power_off_init();
+	mapphone_sim_init();
 	reset_proc_init();
 }
 

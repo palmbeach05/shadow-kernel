@@ -86,7 +86,63 @@ static int omap_usbhost_bus_check_ctrl_standby(void)
 
 #endif
 
-#ifdef MAPPHONE_OHCI_ENABLED
+#if defined(CONFIG_USB_EHCI_HCD) || defined(CONFIG_USB_EHCI_HCD_MODULE)
+static struct ehci_hcd_omap_platform_data usb_platform_data = {
+	.port_data = {
+		{ .flags = 0x0, }, /* disabled */
+		{ .flags = 0x0, }, /* disabled */
+		{
+			.flags = EHCI_HCD_OMAP_FLAG_ENABLED |
+			EHCI_HCD_OMAP_FLAG_AUTOIDLE |
+			EHCI_HCD_OMAP_FLAG_NOBITSTUFF,
+			.mode = EHCI_HCD_OMAP_MODE_UTMI_PHY_4PIN,
+			.startup = mapphone_usb_port_startup,
+			.shutdown = mapphone_usb_port_shutdown,
+			.suspend = mapphone_usb_port_suspend,
+		},
+	},
+	.usbhost_standby_status = omap_usbhost_bus_check_ctrl_standby,
+};
+
+static struct resource ehci_resources[] = {
+	{
+		.start	= OMAP34XX_EHCI_BASE,
+		.end	= OMAP34XX_EHCI_BASE + SZ_1K - 1,
+		.flags	= IORESOURCE_MEM,
+	},
+	{
+		.start	= OMAP34XX_UHH_CONFIG_BASE,
+		.end	= OMAP34XX_UHH_CONFIG_BASE + SZ_1K - 1,
+		.flags	= IORESOURCE_MEM,
+	},
+	{
+		.start	= OMAP34XX_USBTLL_BASE,
+		.end	= OMAP34XX_USBTLL_BASE + SZ_4K - 1,
+		.flags	= IORESOURCE_MEM,
+	},
+	{         /* general IRQ */
+		.start	= INT_34XX_EHCI_IRQ,
+		.flags	= IORESOURCE_IRQ,
+	}
+};
+
+static u64 ehci_dmamask = ~(u32)0;
+static struct platform_device ehci_device = {
+	.name		= "ehci-omap",
+	.id		= 0,
+	.dev = {
+		.dma_mask		= &ehci_dmamask,
+		.coherent_dma_mask	= 0xffffffff,
+		.platform_data		= &usb_platform_data,
+	},
+	.num_resources	= ARRAY_SIZE(ehci_resources),
+	.resource	= ehci_resources,
+};
+#endif
+
+#if defined(MAPPHONE_OHCI_ENABLED) && \
+    (defined(CONFIG_USB_QSC6085_CDMA_MODEM) || \
+     defined(CONFIG_USB_SERIAL_VIATELECOM_CBP))
 
 static struct resource ohci_resources[] = {
 	[0] = {
@@ -198,6 +254,15 @@ void mapphone_init_modem_interface(void)
 
 void __init mapphone_ehci_init(void)
 {
+	if (!is_cdma_phone()) {
+#if defined(CONFIG_USB_EHCI_HCD) || defined(CONFIG_USB_EHCI_HCD_MODULE)
+		usb_platform_data.port_data[2].mode =
+			EHCI_HCD_OMAP_MODE_ULPI_TLL_SDR;
+		platform_device_register(&ehci_device);
+#endif
+		return;
+	}
+
 	omap_cfg_reg(AF5_34XX_GPIO142);		/*  IPC_USB_SUSP      */
 	omap_cfg_reg(AD1_3430_USB3FS_PHY_MM3_RXRCV);
 	omap_cfg_reg(AD2_3430_USB3FS_PHY_MM3_TXDAT);
