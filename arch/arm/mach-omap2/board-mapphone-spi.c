@@ -384,32 +384,6 @@ static struct cpcap_adc_ato mapphone_cpcap_adc_ato = {
 	.atox_ps_factor_out = 0,
 };
 
-static void ac_changed(struct power_supply *ac,
-		       struct cpcap_batt_ac_data *ac_state)
-{
-	static char requested;
-	int ret = 0;
-
-	if (!ac || !ac_state)
-		return;
-
-	if (ac_state->online) {
-		/* To reduce OMAP Vdd1 DC/DC converter output voltage dips as
-		 * much as possible, limit Vdd1 to OPP3-OPP5 when the phone is
-		 * connected to a charger. */
-		if (!requested)
-			ret = resource_request("vdd1_opp", ac->dev, VDD1_OPP3);
-
-		if (!ret)
-			requested = 1;
-	} else if (requested) {
-		ret = resource_release("vdd1_opp", ac->dev);
-
-		if (!ret)
-			requested = 0;
-	}
-}
-
 static void batt_changed(struct power_supply *batt,
 			 struct cpcap_batt_data *batt_state)
 {
