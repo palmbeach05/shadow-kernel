@@ -1,6 +1,6 @@
-#ifndef PERF_LINUX_MODULE_H
-#define PERF_LINUX_MODULE_H
+#ifndef _LINUX_EXPORT_H
+#define _LINUX_EXPORT_H
 
-#define EXPORT_SYMBOL(name)
+#include <linux/module.h>
 
-#endif
+#endif /* _LINUX_EXPORT_H */
