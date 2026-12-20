@@ -55,7 +55,7 @@ extern int mapphone_bp_get_type(void);
 #if defined(CONFIG_VIDEO_MT9P012) || defined(CONFIG_VIDEO_MT9P012_MODULE)
 extern struct mt9p012_platform_data mapphone_mt9p012_platform_data;
 #endif
-#if defined(CONFIG_VIDEO_OV8810)
+#if defined(CONFIG_VIDEO_OV8810) || defined(CONFIG_VIDEO_OV8810_MODULE)
 extern struct ov8810_platform_data mapphone_ov8810_platform_data;
 #endif
 #if defined(CONFIG_VIDEO_OV5650)
@@ -71,7 +71,7 @@ extern struct camise_platform_data mapphone_camise_platform_data;
 #define GPIO_MT9P012_STANDBY		58
 #define GPIO_MT9P012_RESET		98
 #define GPIO_SLIDER			177
-#if defined(CONFIG_VIDEO_OV8810)
+#if defined(CONFIG_VIDEO_OV8810) || defined(CONFIG_VIDEO_OV8810_MODULE)
 #define GPIO_OV8810_RESET	98
 #define GPIO_OV8810_STANDBY	64
 #define GPIO_FLASH_READY	36
@@ -94,7 +94,7 @@ extern struct camise_platform_data mapphone_camise_platform_data;
 #define MAPPHONE_BP_VIACBP71            0x00220000
 
 #define is_cdma_phone() (!strcmp("CDMA", bp_model))
-extern char *bp_model;
+extern const char *bp_model;
 
 extern void change_vio_mode(int source, int value);
 extern int is_cpcap_vio_supply_converter(void);

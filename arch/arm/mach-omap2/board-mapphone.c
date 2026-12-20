@@ -132,7 +132,7 @@
 #define I2C_MAX_DEV_NAME_LEN 16
 #define I2C_BUS_PROP_NAME_LEN 12
 
-char *bp_model = "CDMA";
+const char *bp_model = "CDMA";
 
 static struct cpuidle_params mapphone_cpuidle_params_table[] = {
 	/* C1 */
@@ -172,40 +172,57 @@ static int __init mapphone_audio_init(void)
 	const void *dt_prop;
 	unsigned int is_uart_en = 0;
 	int hs_switch = -1;
+	int ret;
 
-	gpio_request(MAPPHONE_AUDIO_PATH_GPIO, "mapphone audio path");
+	ret = gpio_request(MAPPHONE_AUDIO_PATH_GPIO, "mapphone audio path");
+	if (ret) {
+		pr_err("mapphone: failed to request audio path gpio %d: %d\n",
+		       MAPPHONE_AUDIO_PATH_GPIO, ret);
+		return ret;
+	}
 	gpio_direction_output(MAPPHONE_AUDIO_PATH_GPIO, 1);
 
 	/* Enable headset audio unless uart debug is enabled in devtree */
 	dt_node = of_find_node_by_path(DT_HIGH_LEVEL_FEATURE);
-	if (NULL != dt_node) {
-		dt_prop = of_get_property(dt_node,
+	if (NULL == dt_node)
+		return 0;
+
+	dt_prop = of_get_property(dt_node,
 				DT_HIGH_LEVEL_FEATURE_HEADSET_UART_EN, NULL);
-		if (NULL != dt_prop) {
-			is_uart_en = *(u8 *)dt_prop;
-			printk(KERN_INFO "feature_headset_uart_en %d\n",
-								is_uart_en);
-
-			/* Get the headset switch gpio number from devtree */
-			hs_switch = get_gpio_by_name("headset_uart_switch");
-			if (hs_switch < 0)
-				return -EINVAL;
-
-			/* configure headset switch gpio as output and
-			   direction based on devtree setting */
-			gpio_request(hs_switch,
-					"mapphone audio headset uart switch");
-
-			if (is_uart_en == 0) {
-				/* route audio out headset jack */
-				gpio_direction_output(hs_switch, 1);
-			} else {
-				/* route kernel uart out headset jack */
-				gpio_direction_output(hs_switch, 0);
-			}
-		}
+	if (NULL == dt_prop) {
+		of_node_put(dt_node);
+		return 0;
 	}
 
+	is_uart_en = *(u8 *)dt_prop;
+	printk(KERN_INFO "feature_headset_uart_en %d\n", is_uart_en);
+
+	/* Get the headset switch gpio number from devtree */
+	hs_switch = get_gpio_by_name("headset_uart_switch");
+	if (hs_switch < 0) {
+		of_node_put(dt_node);
+		return -EINVAL;
+	}
+
+	/* configure headset switch gpio as output and
+	   direction based on devtree setting */
+	ret = gpio_request(hs_switch, "mapphone audio headset uart switch");
+	if (ret) {
+		pr_err("mapphone: failed to request headset uart switch gpio %d: %d\n",
+		       hs_switch, ret);
+		of_node_put(dt_node);
+		return ret;
+	}
+
+	if (is_uart_en == 0) {
+		/* route audio out headset jack */
+		gpio_direction_output(hs_switch, 1);
+	} else {
+		/* route kernel uart out headset jack */
+		gpio_direction_output(hs_switch, 0);
+	}
+
+	of_node_put(dt_node);
 	return 0;
 }
 
@@ -1242,7 +1259,7 @@ static struct i2c_board_info __initdata
 		.platform_data = &mapphone_mt9p012_platform_data,
 	},
 #endif
-#if defined(CONFIG_VIDEO_OV8810)
+#if defined(CONFIG_VIDEO_OV8810) || defined(CONFIG_VIDEO_OV8810_MODULE)
 	{
 		I2C_BOARD_INFO("ov8810", OV8810_I2C_ADDR),
 		.platform_data = &mapphone_ov8810_platform_data,
@@ -2032,7 +2049,7 @@ static void __init mapphone_bp_model_init(void)
 	if ((bp_node = of_find_node_by_path(DT_PATH_CHOSEN))) {
 		if ((bp_prop = of_get_property(bp_node, \
 			DT_PROP_CHOSEN_BP, NULL)))
-			bp_model = (char *)bp_prop;
+			bp_model = (const char *)bp_prop;
 
 		of_node_put(bp_node);
 	}

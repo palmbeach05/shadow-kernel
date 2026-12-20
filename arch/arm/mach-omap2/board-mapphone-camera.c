@@ -157,7 +157,7 @@ struct hplens_platform_data mapphone_hplens_platform_data = {
 };
 #endif
 
-#if defined(CONFIG_VIDEO_OV8810)
+#if defined(CONFIG_VIDEO_OV8810) || defined(CONFIG_VIDEO_OV8810_MODULE)
 
 static struct omap34xxcam_sensor_config ov8810_cam_hwc = {
 	.sensor_isp = 0,
@@ -378,7 +378,7 @@ struct ov8810_platform_data mapphone_ov8810_platform_data = {
 	.default_regs   = NULL,
 };
 
-#endif  /* #ifdef CONFIG_VIDEO_OV8810*/
+#endif  /* CONFIG_VIDEO_OV8810 || CONFIG_VIDEO_OV8810_MODULE */
 
 int mapphone_camera_reg_power(bool enable)
 {
@@ -443,10 +443,9 @@ int mapphone_camera_reg_power(bool enable)
 	} else {
 		pr_err("%s: Invalid regulator state\n", __func__);
 		error = -EIO;
-    }
+	}
 
-    return error;
-
+	return error;
 }
 
 /* We can't change the IOMUX config after bootup
@@ -547,8 +546,9 @@ void mapphone_init_reg_list()
 
 		}
 	}
+	of_node_put(feat_node);
 #endif
-    return;
+	return;
 }
 
 static void mapphone_init_flash_list(void)
@@ -564,6 +564,7 @@ static void mapphone_init_flash_list(void)
 			of_get_property(node, "device_available", &len);
 		if (val && len)
 			bd7885_available =  *(u8 *)val;
+		of_node_put(node);
 	}
 #endif
 }
@@ -593,6 +594,7 @@ void __init mapphone_camera_init(void)
 			is_smart_cam = *(u8 *)feat_prop;
 			printk(KERN_INFO "feature_smart_cam %d\n", is_smart_cam) ;
 		}
+		of_node_put(feat_node);
 	}
 
 	avdd_en_gpio = get_gpio_by_name("cam_avdd_en");
@@ -600,7 +602,7 @@ void __init mapphone_camera_init(void)
 		printk(KERN_INFO "cam_avdd_en %d\n", avdd_en_gpio);
 		if (gpio_request(avdd_en_gpio, "camera vadd en") != 0) {
 			printk(KERN_ERR "Failed vadd en\n");
-			goto failed_avdd_en_gpio;
+			return;
 		}
 		gpio_direction_output(avdd_en_gpio, 0);
 
@@ -657,10 +659,5 @@ void __init mapphone_camera_init(void)
 	}
 
 	return;
-
-failed_avdd_en_gpio:
-	if (avdd_en_gpio >= 0)
-		gpio_free(avdd_en_gpio);
-
 }
 
