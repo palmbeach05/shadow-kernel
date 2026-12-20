@@ -52,33 +52,17 @@ extern void __init mapphone_gadget_init(void);
 extern void __init mapphone_ehci_init(void);
 extern int mapphone_bp_get_type(void);
 
-#if defined(CONFIG_VIDEO_MT9P012) || defined(CONFIG_VIDEO_MT9P012_MODULE)
-extern struct mt9p012_platform_data mapphone_mt9p012_platform_data;
-#endif
 #if defined(CONFIG_VIDEO_OV8810) || defined(CONFIG_VIDEO_OV8810_MODULE)
 extern struct ov8810_platform_data mapphone_ov8810_platform_data;
-#endif
-#if defined(CONFIG_VIDEO_OV5650)
-extern struct ov5650_platform_data mapphone_ov5650_platform_data;
 #endif
 #ifdef CONFIG_VIDEO_OMAP3_HPLENS
 extern struct hplens_platform_data mapphone_hplens_platform_data;
 #endif
-#ifdef CONFIG_VIDEO_CAM_ISE
-extern struct camise_platform_data mapphone_camise_platform_data;
-#endif
 
-#define GPIO_MT9P012_STANDBY		58
-#define GPIO_MT9P012_RESET		98
 #define GPIO_SLIDER			177
 #if defined(CONFIG_VIDEO_OV8810) || defined(CONFIG_VIDEO_OV8810_MODULE)
 #define GPIO_OV8810_RESET	98
 #define GPIO_OV8810_STANDBY	64
-#define GPIO_FLASH_READY	36
-#endif
-#if defined(CONFIG_VIDEO_OV5650)
-#define GPIO_OV5650_RESET	98
-#define GPIO_OV5650_STANDBY	64
 #define GPIO_FLASH_READY	36
 #endif
 
