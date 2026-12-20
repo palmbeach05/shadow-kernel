@@ -12,7 +12,6 @@
 #include <linux/init.h>
 #include <linux/platform_device.h>
 #include <linux/mm.h>
-#include <asm/mach-types.h>
 
 #include <plat/board-mapphone.h>
 #include <mach/hardware.h>
@@ -20,7 +19,6 @@
 #include <linux/gpio_mapping.h>
 #include <plat/mux.h>
 #include <plat/usb.h>
-#include <linux/usb/android_composite.h>
 
 #ifdef CONFIG_ARM_OF
 #include <mach/dt_path.h>
@@ -32,11 +30,13 @@
 
 #define MAPPHONE_BP_READY2_AP_GPIO      59
 #define MAPPHONE_IPC_USB_SUSP_GPIO	142
-#define MAX_USB_SERIAL_NUM		17
-#define DIE_ID_REG_BASE			(L4_WK_34XX_PHYS + 0xA000)
-#define DIE_ID_REG_OFFSET		0x218
 
-#if defined(CONFIG_USB_EHCI_HCD) || defined(CONFIG_USB_EHCI_HCD_MODULE)
+#if defined(CONFIG_USB_OHCI_HCD) || defined(CONFIG_USB_OHCI_HCD_MODULE)
+#define MAPPHONE_OHCI_ENABLED
+#endif
+
+#if defined(CONFIG_USB_EHCI_HCD) || defined(CONFIG_USB_EHCI_HCD_MODULE) || \
+    defined(MAPPHONE_OHCI_ENABLED)
 
 static int mapphone_usb_port_startup(struct platform_device *dev, int port)
 {
@@ -84,26 +84,9 @@ static int omap_usbhost_bus_check_ctrl_standby(void)
 	}
 }
 
-static struct ehci_hcd_omap_platform_data usb_platform_data = {
-	.port_data = {
-		{ .flags = 0x0, }, /* disabled */
-		{ .flags = 0x0, }, /* disabled */
-		{
-			.flags = EHCI_HCD_OMAP_FLAG_ENABLED |
-			EHCI_HCD_OMAP_FLAG_AUTOIDLE |
-			EHCI_HCD_OMAP_FLAG_NOBITSTUFF,
-			.mode = EHCI_HCD_OMAP_MODE_UTMI_PHY_4PIN,
-			.startup = mapphone_usb_port_startup,
-			.shutdown = mapphone_usb_port_shutdown,
-			.suspend = mapphone_usb_port_suspend,
-		},
-	},
-		.usbhost_standby_status = omap_usbhost_bus_check_ctrl_standby,
-};
-
 #endif
 
-#if defined(CONFIG_USB_OHCI_HCD) || defined(CONFIG_USB_OHCI_HCD_MODULE)
+#ifdef MAPPHONE_OHCI_ENABLED
 
 static struct resource ohci_resources[] = {
 	[0] = {
@@ -175,11 +158,12 @@ static struct platform_device ohci_device = {
 };
 #endif /* OHCI specific data */
 
-#ifdef CONFIG_USB_QSC6085_CDMA_MODEM
+#if defined(CONFIG_USB_QSC6085_CDMA_MODEM) && defined(MAPPHONE_OHCI_ENABLED)
 extern void set_cdma_modem_interface(unsigned int number);
 
 void mapphone_init_modem_interface(void)
 {
+#ifdef CONFIG_ARM_OF
 	struct device_node *node;
 	const void *prop;
 	int rwkup_gpio = get_gpio_by_name("bp2ap_usb_rwkup");
@@ -198,12 +182,16 @@ void mapphone_init_modem_interface(void)
 	}
 	prop = of_get_property(node, DT_PROP_CHOSEN_MODEM_IFACE_NUM, NULL);
 	if (prop) {
-		pr_err("Setting the Modem Interface num to %d\n", *(u8 *)prop);
+		pr_info("Setting the Modem Interface num to %d\n",
+			*(u8 *)prop);
 		set_cdma_modem_interface(*(u8 *)prop);
 	} else
 		set_cdma_modem_interface(0);
 
 	of_node_put(node);
+#else
+	set_cdma_modem_interface(0);
+#endif
 	return;
 }
 #endif
@@ -216,14 +204,14 @@ void __init mapphone_ehci_init(void)
 	omap_cfg_reg(AC1_3430_USB3FS_PHY_MM3_TXEN_N);
 	omap_cfg_reg(AE1_3430_USB3FS_PHY_MM3_TXSE0);
 
-#ifdef CONFIG_USB_SERIAL_VIATELECOM_CBP
+#if defined(CONFIG_USB_SERIAL_VIATELECOM_CBP) && defined(MAPPHONE_OHCI_ENABLED)
 	if (mapphone_bp_get_type() == MAPPHONE_BP_VIACBP71) {
 		printk(KERN_INFO "VIA BP is chosen\n");
 		ohci_device.dev.platform_data  = &dummy_usb_config_via;
 	}
 #endif
 
-#ifdef CONFIG_USB_QSC6085_CDMA_MODEM
+#if defined(CONFIG_USB_QSC6085_CDMA_MODEM) && defined(MAPPHONE_OHCI_ENABLED)
 	mapphone_init_modem_interface();
 	platform_device_register(&ohci_device);
 #endif
