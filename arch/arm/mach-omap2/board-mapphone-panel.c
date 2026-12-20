@@ -17,6 +17,7 @@
 #include <linux/err.h>
 #include <linux/omapfb.h>
 
+#include <plat/board-mapphone.h>
 #include <plat/display.h>
 #include <plat/gpio.h>
 #include <plat/mux.h>
@@ -693,6 +694,11 @@ void __init mapphone_panel_init(void)
 	if (ret) {
 		printk(KERN_ERR "failed to get display reset gpio\n");
 		return;
+	}
+
+	if (!is_cdma_phone()) {
+		gpio_direction_output(mapphone_lcd_device.reset_gpio, 1);
+		mapphone_feature_hdmi = false;
 	}
 
 	if (mapphone_feature_hdmi) {
