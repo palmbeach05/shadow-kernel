@@ -412,6 +412,9 @@ static void notify_accy(struct cpcap_usb_det_data *data, enum cpcap_accy accy)
 		data->usb_dev = NULL;
 	}
 
+	configure_hardware(data, accy);
+	data->usb_accy = accy;
+
 	if ((accy == CPCAP_ACCY_USB) || (accy == CPCAP_ACCY_FACTORY)) {
 		printk("USB connected!\n");
 		cpcap_musb_notifier_call(1);
@@ -419,9 +422,6 @@ static void notify_accy(struct cpcap_usb_det_data *data, enum cpcap_accy accy)
 		printk("OTG connected!\n");
 		cpcap_musb_notifier_call(2);
 	}
-
-	configure_hardware(data, accy);
-	data->usb_accy = accy;
 
 	if (accy != CPCAP_ACCY_NONE) {
 		if (accy != CPCAP_ACCY_USB_DEVICE)
@@ -585,8 +585,11 @@ static void detection_work(struct work_struct *work)
 
 		} else if ((data->sense & CPCAP_BIT_VBUSVLD_S) &&
 				(data->usb_accy == CPCAP_ACCY_NONE)) {
+			bool retry_done = (data->identify_retry == UNDETECT_TRIES);
+
 			data->state = CONFIG;
-			if (data->identify_retry++ < UNDETECT_TRIES) {
+			if (data->identify_retry < UNDETECT_TRIES) {
+				data->identify_retry++;
 				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_CHRG_DET);
 				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_DPI);
 				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_DMI);
@@ -600,8 +603,23 @@ static void detection_work(struct work_struct *work)
 				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_CHRG_DET);
 				cpcap_irq_unmask(data->cpcap,
 						 CPCAP_IRQ_CHRG_CURR1);
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_DPI);
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_DMI);
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_SE1);
+				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_IDGND);
 				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_VBUSVLD);
 				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_IDFLOAT);
+
+				/*
+				 * Run one more detection pass after the charger
+				 * settles. Mark the retry cycle used so this pass
+				 * cannot schedule another one.
+				 */
+				if (retry_done) {
+					data->identify_retry = UNDETECT_TRIES + 1;
+					schedule_delayed_work(&data->work,
+						msecs_to_jiffies(1000));
+				}
 			}
 
 		} else {
