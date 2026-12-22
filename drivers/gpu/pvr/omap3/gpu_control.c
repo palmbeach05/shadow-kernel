@@ -22,6 +22,7 @@
 #include <linux/input.h>
 #include <linux/cpufreq.h>
 #include <linux/clk.h>
+#include <linux/err.h>
 #include "sysconfig.h"
 
 // Engle, Add proc fs API, start
@@ -91,18 +92,23 @@ int gpu_set_clock(int freq)
 	}
 
 	sgx_fck = clk_get(NULL, "sgx_fck");
-    printk("GPU Control try to set clock rate to %d MHz\n", freq/1000000);
+	if (IS_ERR(sgx_fck)) {
+		ret = PTR_ERR(sgx_fck);
+		pr_err("GPU Control: failed to get sgx_fck (%d)\n", ret);
+		return ret;
+	}
+
+	printk("GPU Control try to set clock rate to %d MHz\n", freq/1000000);
 	ret = clk_set_rate(sgx_fck, freq);
 
 	if (ret) {
-		//max_freq_val = SYS_SGX_CLOCK_SPEED;
-		//clk_set_rate(sgx_fck, SYS_SGX_CLOCK_SPEED);
-		pr_err("GPU clock rate change failed: %d. Default value restored %lu MHz\n", ret, clk_get_rate(sgx_fck)/1000000);
+		pr_err("GPU clock rate change failed: %d. Current rate %lu MHz\n", ret, clk_get_rate(sgx_fck)/1000000);
 	} else {
 		printk("GPU clock changed to: %lu MHz \n", clk_get_rate(sgx_fck)/1000000);
 	}
-	return ret;
 
+	clk_put(sgx_fck);
+	return ret;
 }
 static ssize_t store_max_freq(struct kobject *kobj,
 					 struct attribute *attr,
@@ -175,8 +181,9 @@ static int proc_cur_rate_read(char *buffer, char **buffer_location,
 		ret = 0;
 	else {
 		sgx_fck = clk_get(NULL, "sgx_fck");
-		if (sgx_fck) {
+		if (!IS_ERR(sgx_fck)) {
 			ret = scnprintf(buffer, count, "%lu\n", clk_get_rate(sgx_fck));
+			clk_put(sgx_fck);
 		}
 	}
 
