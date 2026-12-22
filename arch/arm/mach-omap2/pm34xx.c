@@ -610,7 +610,7 @@ void omap_sram_idle(void)
 	}
 
 	/* Disable IO-PAD and IO-CHAIN wakeup */
-#ifdef CONFIG_PM_DEPPSLEEP
+#ifdef CONFIG_PM_DEEPSLEEP
 	if ((per_next_state < PWRDM_POWER_ON ||
 		core_next_state < PWRDM_POWER_ON) && !get_deepsleep_mode()) {
 		prm_clear_mod_reg_bits(OMAP3430_EN_IO, WKUP_MOD, PM_WKEN);
