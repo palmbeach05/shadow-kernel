@@ -373,6 +373,8 @@ static void irq_work_func(struct work_struct *work)
 				break;
 			}
 		}
+		if (retval < 0)
+			break;
 	}
 	enable_irq(spi->irq);
 
