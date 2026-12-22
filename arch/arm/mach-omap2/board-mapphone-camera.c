@@ -951,6 +951,22 @@ void __init mapphone_camera_init(void)
 	if (!is_cdma_phone()) {
 		cam_reset_gpio = get_gpio_by_name("gpio_cam_reset");
 		cam_standby_gpio = get_gpio_by_name("gpio_cam_pwdn");
+#ifdef CONFIG_ARM_OF
+		feat_node = of_find_node_by_path(DT_HIGH_LEVEL_FEATURE);
+		if (NULL != feat_node) {
+#if defined(CONFIG_VIDEO_MT9P012) || defined(CONFIG_VIDEO_MT9P012_MODULE)
+			cam_flags = 0;
+			feat_prop = of_get_property(feat_node,
+						"feature_cam_flags", NULL);
+			if (NULL != feat_prop) {
+				cam_flags = *(u8 *)feat_prop;
+				printk(KERN_INFO "feature_cam_flags %d\n",
+				       cam_flags);
+			}
+#endif
+			of_node_put(feat_node);
+		}
+#endif
 		return;
 	}
 #endif
