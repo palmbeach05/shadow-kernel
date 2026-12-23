@@ -86,6 +86,9 @@
 
 #define UNDETECT_TRIES		5
 
+/* Minimum VBUS voltage (mV) for a real USB or charger connection. */
+#define VBUS_DETECT_MV		3900
+
 enum cpcap_det_state {
 	CONFIG,
 	SAMPLE_1,
@@ -118,6 +121,7 @@ static const char *accy_names[8] = {
 
 struct cpcap_usb_det_data {
 	struct cpcap_device *cpcap;
+	struct workqueue_struct *wq;
 	struct delayed_work work;
 	unsigned short sense;
 	unsigned short prev_sense;
@@ -361,6 +365,11 @@ static int configure_hardware(struct cpcap_usb_det_data *data,
 		/* Disable Reverse Mode */
 		retval |= cpcap_regacc_write(data->cpcap, CPCAP_REG_CRM,
 					     0, CPCAP_BIT_RVRSMODE);
+		/* Do not drive or hold VBUS during detection. */
+		retval |= cpcap_regacc_write(data->cpcap, CPCAP_REG_USBC3,
+					     0,
+					     CPCAP_BIT_VBUSSTBY_EN |
+					     CPCAP_BIT_VBUSEN_SPI);
 		break;
 
 	case CPCAP_ACCY_NONE:
@@ -380,13 +389,13 @@ static int configure_hardware(struct cpcap_usb_det_data *data,
 					     CPCAP_BIT_DMPD_SPI |
 					     CPCAP_BIT_DPPD_SPI |
 					     CPCAP_BIT_SUSPEND_SPI |
-					     CPCAP_BIT_ULPI_SPI_SEL |
-					     CPCAP_BIT_VBUSSTBY_EN,
+					     CPCAP_BIT_ULPI_SPI_SEL,
 					     CPCAP_BIT_DMPD_SPI |
 					     CPCAP_BIT_DPPD_SPI |
 					     CPCAP_BIT_SUSPEND_SPI |
 					     CPCAP_BIT_ULPI_SPI_SEL |
-					     CPCAP_BIT_VBUSSTBY_EN);
+					     CPCAP_BIT_VBUSSTBY_EN |
+					     CPCAP_BIT_VBUSEN_SPI);
 		break;
 	}
 
@@ -397,6 +406,46 @@ static int configure_hardware(struct cpcap_usb_det_data *data,
 }
 
 extern void cpcap_musb_notifier_call(unsigned char event);
+
+static int get_vbus_mv(struct cpcap_usb_det_data *data)
+{
+	struct cpcap_adc_request req;
+	int ret;
+
+	if (!data->cpcap->adcdata)
+		return -ENODEV;
+
+	req.format = CPCAP_ADC_FORMAT_CONVERTED;
+	req.timing = CPCAP_ADC_TIMING_IMM;
+	req.type = CPCAP_ADC_TYPE_BANK_0;
+	req.status = -EIO;
+
+	ret = cpcap_adc_sync_read(data->cpcap, &req);
+	if (ret)
+		return ret;
+
+	if (req.status)
+		return req.status;
+
+	return req.result[CPCAP_ADC_VBUS];
+}
+
+static int vbus_is_present(struct cpcap_usb_det_data *data)
+{
+	int vbus = get_vbus_mv(data);
+
+	if (vbus < 0) {
+		if (cpcap_usb_det_debug)
+			pr_info("cpcap_usb_det: VBUS ADC read failed: %d\n",
+				vbus);
+		return 0;
+	}
+
+	if (cpcap_usb_det_debug > 1)
+		pr_info("cpcap_usb_det: VBUS = %d mV\n", vbus);
+
+	return vbus > VBUS_DETECT_MV;
+}
 
 static void notify_accy(struct cpcap_usb_det_data *data, enum cpcap_accy accy)
 {
@@ -466,6 +515,8 @@ static void detection_work(struct work_struct *work)
 {
 	struct cpcap_usb_det_data *data =
 		container_of(work, struct cpcap_usb_det_data, work.work);
+	int vbus_required;
+	int vbus_present;
 
 	switch (data->state) {
 	case CONFIG:
@@ -484,13 +535,13 @@ static void detection_work(struct work_struct *work)
 
 		data->undetect_cnt = 0;
 		data->state = SAMPLE_1;
-		schedule_delayed_work(&data->work, msecs_to_jiffies(11));
+		queue_delayed_work(data->wq, &data->work, msecs_to_jiffies(11));
 		break;
 
 	case SAMPLE_1:
 		get_sense(data);
 		data->state = SAMPLE_2;
-		schedule_delayed_work(&data->work, msecs_to_jiffies(100));
+		queue_delayed_work(data->wq, &data->work, msecs_to_jiffies(100));
 		break;
 
 	case SAMPLE_2:
@@ -500,7 +551,7 @@ static void detection_work(struct work_struct *work)
 		if (data->prev_sense != data->sense) {
 			/* Stay in this state */
 			data->state = SAMPLE_2;
-			schedule_delayed_work(&data->work,
+			queue_delayed_work(data->wq, &data->work,
 					      msecs_to_jiffies(100));
 		} else if (!(data->sense & CPCAP_BIT_SE1_S) &&
 			   (data->sense & CPCAP_BIT_ID_FLOAT_S) &&
@@ -510,14 +561,14 @@ static void detection_work(struct work_struct *work)
 			if (cpcap_usb_det_debug > 1)
 				pr_info("cpcap_usb_det: SAMPLE_2 cable may not be fully inserted\n");
 			data->state = IDENTIFY;
-			schedule_delayed_work(&data->work,
+			queue_delayed_work(data->wq, &data->work,
 					      msecs_to_jiffies(100));
 		} else {
 			/* cable connected: try to identify what was connected... */
 			if (cpcap_usb_det_debug > 1)
 				pr_info("cpcap_usb_det: cable connected.\n");
 			data->state = IDENTIFY;
-			schedule_delayed_work(&data->work, 0);
+			queue_delayed_work(data->wq, &data->work, 0);
 		}
 		break;
 
@@ -525,8 +576,17 @@ static void detection_work(struct work_struct *work)
 		get_sense(data);
 		data->state = CONFIG;
 
-		if ((data->sense == SENSE_USB) ||
-		    (data->sense == SENSE_USB_FLASH)) {
+		vbus_required = ((data->sense == SENSE_USB) ||
+				 (data->sense == SENSE_USB_FLASH) ||
+				 (data->sense == SENSE_FACTORY) ||
+				 (data->sense == SENSE_FACTORY_COM) ||
+				 (data->sense == SENSE_CHARGER_FLOAT) ||
+				 (data->sense == SENSE_CHARGER));
+		vbus_present = vbus_required ? vbus_is_present(data) : 1;
+
+		if (vbus_present &&
+		    ((data->sense == SENSE_USB) ||
+		     (data->sense == SENSE_USB_FLASH))) {
 			if (cpcap_usb_det_debug)
 				pr_info("cpcap_usb_det: USB or USB_FLASH\n");
 			notify_accy(data, CPCAP_ACCY_USB);
@@ -539,8 +599,9 @@ static void detection_work(struct work_struct *work)
 
 			/* Special handling of USB cable undetect. */
 			data->state = USB;
-		} else if ((data->sense == SENSE_FACTORY) ||
-			   (data->sense == SENSE_FACTORY_COM)) {
+		} else if (vbus_present &&
+			   ((data->sense == SENSE_FACTORY) ||
+			    (data->sense == SENSE_FACTORY_COM))) {
 			if (cpcap_usb_det_debug)
 				pr_info("cpcap_usb_det: FACTORY Cable\n");
 #ifdef CONFIG_USB_TESTING_POWER
@@ -561,15 +622,17 @@ static void detection_work(struct work_struct *work)
 
 			/* Special handling of factory cable undetect. */
 			data->state = FACTORY;
-		} else if ((data->sense == SENSE_CHARGER_FLOAT) ||
-			   (data->sense == SENSE_CHARGER)) {
+		} else if (vbus_present &&
+			   ((data->sense == SENSE_CHARGER_FLOAT) ||
+			    (data->sense == SENSE_CHARGER))) {
 			notify_accy(data, CPCAP_ACCY_CHARGER);
 
 			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_SE1);
 			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_IDGND);
 
 			data->state = CONFIG;
-		} else if (data->sense & CPCAP_BIT_ID_GROUND_S) {
+		} else if (!vbus_required &&
+			   (data->sense & CPCAP_BIT_ID_GROUND_S)) {
 			if (cpcap_usb_det_debug)
 				pr_info("cpcap_usb_det: OTG cable attached\n");
 			data->state = USB_DEVICE;
@@ -596,7 +659,7 @@ static void detection_work(struct work_struct *work)
 				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_SE1);
 				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_IDGND);
 				cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_VBUSVLD);
-				schedule_delayed_work(&data->work,
+				queue_delayed_work(data->wq, &data->work,
 						      msecs_to_jiffies(100));
 			} else {
 				notify_accy(data, CPCAP_ACCY_NONE);
@@ -652,7 +715,7 @@ static void detection_work(struct work_struct *work)
 		if ((data->sense & CPCAP_BIT_SE1_S) ||
 			(data->sense & CPCAP_BIT_ID_GROUND_S)) {
 				data->state = CONFIG;
-				schedule_delayed_work(&data->work, 0);
+				queue_delayed_work(data->wq, &data->work, 0);
 		} else if (!(data->sense & CPCAP_BIT_VBUSVLD_S)) {
 			if (data->undetect_cnt++ < UNDETECT_TRIES) {
 				cpcap_irq_mask(data->cpcap, CPCAP_IRQ_CHRG_DET);
@@ -662,11 +725,11 @@ static void detection_work(struct work_struct *work)
 				cpcap_irq_mask(data->cpcap, CPCAP_IRQ_IDGND);
 				cpcap_irq_mask(data->cpcap, CPCAP_IRQ_VBUSVLD);
 				data->state = USB;
-				schedule_delayed_work(&data->work,
+				queue_delayed_work(data->wq, &data->work,
 						      msecs_to_jiffies(100));
 			} else {
 				data->state = CONFIG;
-				schedule_delayed_work(&data->work, 0);
+				queue_delayed_work(data->wq, &data->work, 0);
 			}
 		} else {
 			data->state = USB;
@@ -690,7 +753,7 @@ static void detection_work(struct work_struct *work)
 			enable_tta();
 #endif
 			data->state = CONFIG;
-			schedule_delayed_work(&data->work, 0);
+			queue_delayed_work(data->wq, &data->work, 0);
 		} else {
 			data->state = FACTORY;
 			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_SE1);
@@ -708,7 +771,7 @@ static void detection_work(struct work_struct *work)
 			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_SESSVLD);
 
 			notify_accy(data, CPCAP_ACCY_NONE);
-			schedule_delayed_work(&data->work, 0);
+			queue_delayed_work(data->wq, &data->work, 0);
 		}
 		break;
 
@@ -716,7 +779,7 @@ static void detection_work(struct work_struct *work)
 		/* This shouldn't happen.  Need to reset state machine. */
 		vusb_disable(data);
 		data->state = CONFIG;
-		schedule_delayed_work(&data->work, 0);
+		queue_delayed_work(data->wq, &data->work, 0);
 		break;
 	}
 }
@@ -724,7 +787,7 @@ static void detection_work(struct work_struct *work)
 static void int_handler(enum cpcap_irqs int_event, void *data)
 {
 	struct cpcap_usb_det_data *usb_det_data = data;
-	schedule_delayed_work(&(usb_det_data->work), 0);
+	queue_delayed_work(usb_det_data->wq, &(usb_det_data->work), 0);
 }
 
 static int __init cpcap_usb_det_probe(struct platform_device *pdev)
@@ -756,6 +819,18 @@ static int __init cpcap_usb_det_probe(struct platform_device *pdev)
 		goto free_mem;
 	}
 	regulator_set_voltage(data->regulator, 3300000, 3300000);
+
+	/*
+	 * Run detection on a private workqueue. vbus_is_present() waits
+	 * for the ADC completion, and the ADC timeout work runs on the
+	 * system workqueue. Blocking the system workqueue here could stop
+	 * that timeout work and hang detection if an ADC IRQ is lost.
+	 */
+	data->wq = create_singlethread_workqueue("cpcap_usb_det");
+	if (!data->wq) {
+		retval = -ENOMEM;
+		goto free_reg;
+	}
 
 	/* Clear the interrupts so they are in a known state when starting detection. */
 	retval = cpcap_irq_clear(data->cpcap, CPCAP_IRQ_CHRG_DET);
@@ -816,6 +891,8 @@ free_irqs:
 	cpcap_irq_free(data->cpcap, CPCAP_IRQ_DPI);
 	cpcap_irq_free(data->cpcap, CPCAP_IRQ_DMI);
 	cpcap_irq_free(data->cpcap, CPCAP_IRQ_SESSVLD);
+	destroy_workqueue(data->wq);
+free_reg:
 	regulator_put(data->regulator);
 free_mem:
 	wake_lock_destroy(&data->wake_lock);
@@ -840,6 +917,7 @@ static int __exit cpcap_usb_det_remove(struct platform_device *pdev)
 
 	configure_hardware(data, CPCAP_ACCY_NONE);
 	cancel_delayed_work_sync(&data->work);
+	destroy_workqueue(data->wq);
 
 	if ((data->usb_accy != CPCAP_ACCY_NONE) && (data->usb_dev != NULL))
 		platform_device_del(data->usb_dev);
@@ -878,7 +956,7 @@ static int cpcap_usb_det_resume(struct platform_device *pdev)
 	 */
 	if ((data->state != FACTORY) && (data->state != USB_DEVICE))
 		cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_VBUSVLD);
-	schedule_delayed_work(&data->work, 0);
+	queue_delayed_work(data->wq, &data->work, 0);
 
 	return 0;
 }
