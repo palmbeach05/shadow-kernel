@@ -45,15 +45,14 @@
 #define CPCAP_BATT_IRQ_ADCDONE 0x08
 #define CPCAP_BATT_IRQ_MACRO   0x10
 
-/* Charger-off ADCC2 value with the battery thermistor bias on. */
-#define CPCAP_BATT_ADCC2_OFF \
-	(310 | CPCAP_BIT_THERMBIAS_EN)
+/* Same ADCC2 setup in both charger states. */
+#define CPCAP_BATT_ADCC2 16758
 
 //#define BATTERY_DEBUG
 #include "cpcap_charge_table.h"
 #define SAMPLING_RATE_MS	20000
-/* AD3 reads about 15 C high without battd slope calibration. */
-#define CPCAP_BATT_TEMP_OFFSET_TENTHS	150
+/* AD3 reads about 17 C high without battd slope calibration. */
+#define CPCAP_BATT_TEMP_OFFSET_TENTHS	170
 /* Clamp AD3 output and reported temperature to -40 C..90 C. */
 #define CPCAP_BATT_TEMP_MIN_TENTHS	(-400)
 #define CPCAP_BATT_TEMP_MAX_TENTHS	900
@@ -508,7 +507,8 @@ static int cpcap_batt_status(struct cpcap_batt_ps *sply) {
 	if (sply->usb_state.online == 1 || sply->ac_state.online == 1) {
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_CRM, 949, 949);
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCD0, 186, 186);
-		cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCC2 , 16758, 16758);
+		cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCC2,
+				   CPCAP_BATT_ADCC2, CPCAP_BATT_ADCC2);
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_UCTM, 0, CPCAP_BIT_UCTM);
 		if (amperage < 100 && amperage > 50) {
 			printk("Your charger not powerful, try reconnect or change charger, %d mA\n", amperage);
@@ -521,7 +521,7 @@ static int cpcap_batt_status(struct cpcap_batt_ps *sply) {
         } else {
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_CRM, 944, 944);
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCC2,
-				   CPCAP_BATT_ADCC2_OFF, CPCAP_BATT_ADCC2_OFF);
+				   CPCAP_BATT_ADCC2, CPCAP_BATT_ADCC2);
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCD0, 0, 0);
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_UCTM, 0, CPCAP_BIT_UCTM);
 		return POWER_SUPPLY_STATUS_DISCHARGING;
@@ -671,7 +671,7 @@ static void cpcap_batt_phasing(void) {
 	cpcap_regacc_write(sply->cpcap, CPCAP_REG_CCM, 1002, 1002);  // Always == 1002
 	cpcap_regacc_write(sply->cpcap, CPCAP_REG_CRM, 944, 944); // Charger off == 944, Charger on = 949
 	cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCC2,
-			   CPCAP_BATT_ADCC2_OFF, CPCAP_BATT_ADCC2_OFF); // Charger off == 310, Charger on = 16758
+			   CPCAP_BATT_ADCC2, CPCAP_BATT_ADCC2);
 	cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCAL1, 504, 504); // Always == 504
 	cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCAL2, 506, 506); // Always == 506
 	cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCD0, 0, 0); // Charger off == 0, Charger on = 186/187
