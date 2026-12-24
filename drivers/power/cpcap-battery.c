@@ -28,6 +28,7 @@
 #include <linux/types.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
+#include <linux/string.h>
 #include <linux/spi/cpcap.h>
 #include <linux/spi/cpcap-regbits.h>
 #include <linux/spi/spi.h>
@@ -154,7 +155,7 @@ static struct platform_driver cpcap_batt_driver = {
 static struct cpcap_batt_ps *cpcap_batt_sply;
 static int cpcap_batt_status(struct cpcap_batt_ps *sply);
 static int cpcap_batt_counter(struct cpcap_batt_ps *sply);
-static int cpcap_batt_value(struct cpcap_batt_ps *sply, int value);
+static int cpcap_batt_value(struct cpcap_batt_ps *sply, int value, int *out);
 
 void cpcap_batt_irq_hdlr(enum cpcap_irqs irq, void *data)
 {
@@ -446,7 +447,11 @@ static int cpcap_batt_get_property(struct power_supply *psy,
 
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 	if (own_charger_enabled) {
-		val->intval = cpcap_batt_value(sply, CPCAP_ADC_BATTP)*1000;
+		int mv;
+
+		ret = cpcap_batt_value(sply, CPCAP_ADC_BATTP, &mv);
+		if (!ret)
+			val->intval = mv * 1000;
 	} else {
 		val->intval = sply->batt_state.batt_volt;
 	}
@@ -460,8 +465,11 @@ static int cpcap_batt_get_property(struct power_supply *psy,
 		 * of a degree (15 degrees Celsius) to align recovery readings with
 		 * true hardware thermistor range.
 		 */
-		int raw_temp = (cpcap_batt_value(sply, CPCAP_ADC_AD3)-273)*10;
-		val->intval = raw_temp - 150;
+		int raw_temp;
+
+		ret = cpcap_batt_value(sply, CPCAP_ADC_AD3, &raw_temp);
+		if (!ret)
+			val->intval = (raw_temp - 273) * 10 - 150;
 	} else {
 		val->intval = sply->batt_state.batt_temp;
 	}
@@ -490,7 +498,8 @@ static int cpcap_batt_get_property(struct power_supply *psy,
 static int cpcap_batt_status(struct cpcap_batt_ps *sply) {
 	int amperage = 0;
 
-	amperage = cpcap_batt_value(sply, CPCAP_ADC_CHG_ISENSE);
+	if (cpcap_batt_value(sply, CPCAP_ADC_CHG_ISENSE, &amperage))
+		amperage = 0;
 	if (sply->usb_state.online == 1 || sply->ac_state.online == 1) {
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_CRM, 949, 949);
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCD0, 186, 186);
@@ -513,22 +522,31 @@ static int cpcap_batt_status(struct cpcap_batt_ps *sply) {
 	}
 }
 
-static int cpcap_batt_value(struct cpcap_batt_ps *sply, int value) {
+static int cpcap_batt_value(struct cpcap_batt_ps *sply, int value, int *out) {
 	struct cpcap_adc_request req;
+	int ret;
 
+	memset(&req, 0, sizeof(req));
 	req.format = CPCAP_ADC_FORMAT_CONVERTED;
 	req.timing = CPCAP_ADC_TIMING_IMM;
 	req.type = CPCAP_ADC_TYPE_BANK_0;
- 
-	cpcap_adc_sync_read(sply->cpcap, &req);
 
-        return req.result[value];
+	ret = cpcap_adc_sync_read(sply->cpcap, &req);
+	if (ret)
+		return ret;
+	if (req.status)
+		return req.status;
+
+	*out = req.result[value];
+	return 0;
 }
 
 static int cpcap_batt_counter(struct cpcap_batt_ps *sply) {
 	int i, volt_batt;
 	u32 cap = 0;
-	volt_batt = cpcap_batt_value(sply, CPCAP_ADC_BATTP);
+
+	if (cpcap_batt_value(sply, CPCAP_ADC_BATTP, &volt_batt))
+		return battery_old_cap >= 0 ? battery_old_cap : 0;
 #ifdef BATTERY_DEBUG
 	printk("%s: batt_vol=%d\n",__func__, volt_batt);
 #endif
