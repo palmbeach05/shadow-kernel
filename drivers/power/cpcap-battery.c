@@ -48,6 +48,12 @@
 //#define BATTERY_DEBUG
 #include "cpcap_charge_table.h"
 #define SAMPLING_RATE_MS	20000
+/* AD3 reads about 15 C high without battd slope calibration. */
+#define CPCAP_BATT_TEMP_OFFSET_TENTHS	150
+/* Clamp AD3 output and reported temperature to -40 C..90 C. */
+#define CPCAP_BATT_TEMP_MIN_TENTHS	(-400)
+#define CPCAP_BATT_TEMP_MAX_TENTHS	900
+#define CPCAP_BATT_TEMP_SAMPLES		4
 
 static int own_charger_enabled;
 static unsigned long sampling_rate;
@@ -156,6 +162,7 @@ static struct cpcap_batt_ps *cpcap_batt_sply;
 static int cpcap_batt_status(struct cpcap_batt_ps *sply);
 static int cpcap_batt_counter(struct cpcap_batt_ps *sply);
 static int cpcap_batt_value(struct cpcap_batt_ps *sply, int value, int *out);
+static int cpcap_batt_temp(struct cpcap_batt_ps *sply, int *temp);
 
 void cpcap_batt_irq_hdlr(enum cpcap_irqs irq, void *data)
 {
@@ -459,17 +466,11 @@ static int cpcap_batt_get_property(struct power_supply *psy,
 
 	case POWER_SUPPLY_PROP_TEMP:
 	if (own_charger_enabled) {
-		/*
-		 * Without battd factory slope calculations, raw ADC AD3 over-reports
-		 * temperature by about 10-15 degrees Celsius. Subtract 150 tenths
-		 * of a degree (15 degrees Celsius) to align recovery readings with
-		 * true hardware thermistor range.
-		 */
-		int raw_temp;
+		int temp;
 
-		ret = cpcap_batt_value(sply, CPCAP_ADC_AD3, &raw_temp);
+		ret = cpcap_batt_temp(sply, &temp);
 		if (!ret)
-			val->intval = (raw_temp - 273) * 10 - 150;
+			val->intval = temp;
 	} else {
 		val->intval = sply->batt_state.batt_temp;
 	}
@@ -538,6 +539,33 @@ static int cpcap_batt_value(struct cpcap_batt_ps *sply, int value, int *out) {
 		return req.status;
 
 	*out = req.result[value];
+	return 0;
+}
+
+static int cpcap_batt_temp(struct cpcap_batt_ps *sply, int *temp) {
+	int i, kelvin, sum = 0, ret;
+
+	for (i = 0; i < CPCAP_BATT_TEMP_SAMPLES; i++) {
+		ret = cpcap_batt_value(sply, CPCAP_ADC_AD3, &kelvin);
+		if (ret)
+			return ret;
+		sum += kelvin;
+	}
+
+	*temp = (sum * 10) / CPCAP_BATT_TEMP_SAMPLES - 2730;
+
+	if (*temp < CPCAP_BATT_TEMP_MIN_TENTHS)
+		*temp = CPCAP_BATT_TEMP_MIN_TENTHS;
+	else if (*temp > CPCAP_BATT_TEMP_MAX_TENTHS)
+		*temp = CPCAP_BATT_TEMP_MAX_TENTHS;
+
+	*temp -= CPCAP_BATT_TEMP_OFFSET_TENTHS;
+
+	if (*temp < CPCAP_BATT_TEMP_MIN_TENTHS)
+		*temp = CPCAP_BATT_TEMP_MIN_TENTHS;
+	else if (*temp > CPCAP_BATT_TEMP_MAX_TENTHS)
+		*temp = CPCAP_BATT_TEMP_MAX_TENTHS;
+
 	return 0;
 }
 
