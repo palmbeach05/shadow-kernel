@@ -45,6 +45,10 @@
 #define CPCAP_BATT_IRQ_ADCDONE 0x08
 #define CPCAP_BATT_IRQ_MACRO   0x10
 
+/* Charger-off ADCC2 value with the battery thermistor bias on. */
+#define CPCAP_BATT_ADCC2_OFF \
+	(310 | CPCAP_BIT_THERMBIAS_EN)
+
 //#define BATTERY_DEBUG
 #include "cpcap_charge_table.h"
 #define SAMPLING_RATE_MS	20000
@@ -516,7 +520,8 @@ static int cpcap_batt_status(struct cpcap_batt_ps *sply) {
 			return POWER_SUPPLY_STATUS_CHARGING;
         } else {
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_CRM, 944, 944);
-		cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCC2 , 310, 310);
+		cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCC2,
+				   CPCAP_BATT_ADCC2_OFF, CPCAP_BATT_ADCC2_OFF);
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCD0, 0, 0);
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_UCTM, 0, CPCAP_BIT_UCTM);
 		return POWER_SUPPLY_STATUS_DISCHARGING;
@@ -665,7 +670,8 @@ static void cpcap_batt_phasing(void) {
 
 	cpcap_regacc_write(sply->cpcap, CPCAP_REG_CCM, 1002, 1002);  // Always == 1002
 	cpcap_regacc_write(sply->cpcap, CPCAP_REG_CRM, 944, 944); // Charger off == 944, Charger on = 949
-	cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCC2, 310, 310); // Charger off == 310, Charger on = 16758
+	cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCC2,
+			   CPCAP_BATT_ADCC2_OFF, CPCAP_BATT_ADCC2_OFF); // Charger off == 310, Charger on = 16758
 	cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCAL1, 504, 504); // Always == 504
 	cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCAL2, 506, 506); // Always == 506
 	cpcap_regacc_write(sply->cpcap, CPCAP_REG_ADCD0, 0, 0); // Charger off == 0, Charger on = 186/187
