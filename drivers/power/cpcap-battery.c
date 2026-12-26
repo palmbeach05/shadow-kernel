@@ -514,7 +514,9 @@ static int cpcap_batt_status(struct cpcap_batt_ps *sply) {
 				   CPCAP_BATT_ADCC2, CPCAP_BATT_ADCC2);
 		cpcap_regacc_write(sply->cpcap, CPCAP_REG_UCTM, 0, CPCAP_BIT_UCTM);
 		if (amperage < 100 && amperage > 50) {
-			printk("Your charger not powerful, try reconnect or change charger, %d mA\n", amperage);
+			if (printk_ratelimit())
+				printk(KERN_WARNING "Your charger not powerful, try reconnect or change charger, %d mA\n",
+				       amperage);
 			return POWER_SUPPLY_STATUS_DISCHARGING;
 		}
 		if (cpcap_batt_counter(sply) > 95)
@@ -1065,6 +1067,9 @@ static ssize_t store_max_battery_level(struct kobject *kobj,
 	ret = strict_strtoul(buf, 0, &val);
 	if (ret < 0)
 		return ret;
+
+	if (val < 1 || val > 100)
+		return -EINVAL;
 
 	max_battery_level = val;
 	return count;
