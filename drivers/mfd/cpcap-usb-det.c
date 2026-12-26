@@ -86,9 +86,6 @@
 
 #define UNDETECT_TRIES		5
 
-/* Minimum VBUS voltage (mV) for a real USB or charger connection. */
-#define VBUS_DETECT_MV		3900
-
 enum cpcap_det_state {
 	CONFIG,
 	SAMPLE_1,
@@ -407,46 +404,6 @@ static int configure_hardware(struct cpcap_usb_det_data *data,
 
 extern void cpcap_musb_notifier_call(unsigned char event);
 
-static int get_vbus_mv(struct cpcap_usb_det_data *data)
-{
-	struct cpcap_adc_request req;
-	int ret;
-
-	if (!data->cpcap->adcdata)
-		return -ENODEV;
-
-	req.format = CPCAP_ADC_FORMAT_CONVERTED;
-	req.timing = CPCAP_ADC_TIMING_IMM;
-	req.type = CPCAP_ADC_TYPE_BANK_0;
-	req.status = -EIO;
-
-	ret = cpcap_adc_sync_read(data->cpcap, &req);
-	if (ret)
-		return ret;
-
-	if (req.status)
-		return req.status;
-
-	return req.result[CPCAP_ADC_VBUS];
-}
-
-static int vbus_is_present(struct cpcap_usb_det_data *data)
-{
-	int vbus = get_vbus_mv(data);
-
-	if (vbus < 0) {
-		if (cpcap_usb_det_debug)
-			pr_info("cpcap_usb_det: VBUS ADC read failed: %d\n",
-				vbus);
-		return 0;
-	}
-
-	if (cpcap_usb_det_debug > 1)
-		pr_info("cpcap_usb_det: VBUS = %d mV\n", vbus);
-
-	return vbus > VBUS_DETECT_MV;
-}
-
 static void notify_accy(struct cpcap_usb_det_data *data, enum cpcap_accy accy)
 {
 	data->identify_retry = 0;
@@ -515,8 +472,6 @@ static void detection_work(struct work_struct *work)
 {
 	struct cpcap_usb_det_data *data =
 		container_of(work, struct cpcap_usb_det_data, work.work);
-	int vbus_required;
-	int vbus_present;
 
 	switch (data->state) {
 	case CONFIG:
@@ -576,17 +531,8 @@ static void detection_work(struct work_struct *work)
 		get_sense(data);
 		data->state = CONFIG;
 
-		vbus_required = ((data->sense == SENSE_USB) ||
-				 (data->sense == SENSE_USB_FLASH) ||
-				 (data->sense == SENSE_FACTORY) ||
-				 (data->sense == SENSE_FACTORY_COM) ||
-				 (data->sense == SENSE_CHARGER_FLOAT) ||
-				 (data->sense == SENSE_CHARGER));
-		vbus_present = vbus_required ? vbus_is_present(data) : 1;
-
-		if (vbus_present &&
-		    ((data->sense == SENSE_USB) ||
-		     (data->sense == SENSE_USB_FLASH))) {
+		if ((data->sense == SENSE_USB) ||
+		    (data->sense == SENSE_USB_FLASH)) {
 			if (cpcap_usb_det_debug)
 				pr_info("cpcap_usb_det: USB or USB_FLASH\n");
 			notify_accy(data, CPCAP_ACCY_USB);
@@ -599,9 +545,8 @@ static void detection_work(struct work_struct *work)
 
 			/* Special handling of USB cable undetect. */
 			data->state = USB;
-		} else if (vbus_present &&
-			   ((data->sense == SENSE_FACTORY) ||
-			    (data->sense == SENSE_FACTORY_COM))) {
+		} else if ((data->sense == SENSE_FACTORY) ||
+			   (data->sense == SENSE_FACTORY_COM)) {
 			if (cpcap_usb_det_debug)
 				pr_info("cpcap_usb_det: FACTORY Cable\n");
 #ifdef CONFIG_USB_TESTING_POWER
@@ -622,17 +567,15 @@ static void detection_work(struct work_struct *work)
 
 			/* Special handling of factory cable undetect. */
 			data->state = FACTORY;
-		} else if (vbus_present &&
-			   ((data->sense == SENSE_CHARGER_FLOAT) ||
-			    (data->sense == SENSE_CHARGER))) {
+		} else if ((data->sense == SENSE_CHARGER_FLOAT) ||
+			   (data->sense == SENSE_CHARGER)) {
 			notify_accy(data, CPCAP_ACCY_CHARGER);
 
 			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_SE1);
 			cpcap_irq_unmask(data->cpcap, CPCAP_IRQ_IDGND);
 
 			data->state = CONFIG;
-		} else if (!vbus_required &&
-			   (data->sense & CPCAP_BIT_ID_GROUND_S)) {
+		} else if (data->sense & CPCAP_BIT_ID_GROUND_S) {
 			if (cpcap_usb_det_debug)
 				pr_info("cpcap_usb_det: OTG cable attached\n");
 			data->state = USB_DEVICE;
