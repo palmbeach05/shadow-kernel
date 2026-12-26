@@ -60,10 +60,12 @@
 #define CPCAP_BATT_TEMP_MIN_TENTHS	(-400)
 #define CPCAP_BATT_TEMP_MAX_TENTHS	900
 #define CPCAP_BATT_TEMP_SAMPLES		4
+/* Recovery voltage correction. Use the same value for voltage and capacity. */
+#define CPCAP_BATT_VOLT_OFFSET_MV	300
+#define CPCAP_BATT_VOLT_ONLINE_MV	60
 
 static int own_charger_enabled;
 static unsigned long sampling_rate;
-static int battery_old_cap = -1;
 static long max_battery_level = 100;
 static struct workqueue_struct *wq;
 static struct delayed_work update_battery;
@@ -113,6 +115,7 @@ struct cpcap_batt_ps {
 	unsigned long last_run_time;
 	bool no_update;
 	unsigned int battery_stats_counter[4]; /* Battery stats for past seconds */
+	int old_cap;
 };
 
 static const struct file_operations batt_fops = {
@@ -168,6 +171,8 @@ static struct cpcap_batt_ps *cpcap_batt_sply;
 static int cpcap_batt_status(struct cpcap_batt_ps *sply);
 static int cpcap_batt_counter(struct cpcap_batt_ps *sply);
 static int cpcap_batt_value(struct cpcap_batt_ps *sply, int value, int *out);
+static bool cpcap_batt_charger_online(struct cpcap_batt_ps *sply);
+static int cpcap_batt_voltage(struct cpcap_batt_ps *sply, int *mv);
 static int cpcap_batt_temp(struct cpcap_batt_ps *sply, int *temp);
 
 void cpcap_batt_irq_hdlr(enum cpcap_irqs irq, void *data)
@@ -462,7 +467,7 @@ static int cpcap_batt_get_property(struct power_supply *psy,
 	if (own_charger_enabled) {
 		int mv;
 
-		ret = cpcap_batt_value(sply, CPCAP_ADC_BATTP, &mv);
+		ret = cpcap_batt_voltage(sply, &mv);
 		if (!ret)
 			val->intval = mv * 1000;
 	} else {
@@ -552,6 +557,41 @@ static int cpcap_batt_value(struct cpcap_batt_ps *sply, int value, int *out) {
 	return 0;
 }
 
+static bool cpcap_batt_charger_online(struct cpcap_batt_ps *sply) {
+	unsigned short ints2 = 0;
+
+	if (sply->usb_state.online == 1 || sply->ac_state.online == 1)
+		return true;
+
+	/* Recovery can leave the charger flags clear while VBUS is present. */
+	if (!cpcap_regacc_read(sply->cpcap, CPCAP_REG_INTS2, &ints2) &&
+	    (ints2 & CPCAP_BIT_VBUSVLD_S))
+		return true;
+
+	return false;
+}
+
+static int cpcap_batt_voltage(struct cpcap_batt_ps *sply, int *mv) {
+	int ret;
+
+	ret = cpcap_batt_value(sply, CPCAP_ADC_BATTP, mv);
+	if (ret)
+		return ret;
+
+	/*
+	 * Without battd calibration in recovery, raw BATTP reads low
+	 * relative to the CPCAP charge table. Add 300 mV, then remove
+	 * 60 mV when a charger is online.
+	 */
+	if (own_charger_enabled) {
+		*mv += CPCAP_BATT_VOLT_OFFSET_MV;
+		if (cpcap_batt_charger_online(sply))
+			*mv -= CPCAP_BATT_VOLT_ONLINE_MV;
+	}
+
+	return 0;
+}
+
 static int cpcap_batt_temp(struct cpcap_batt_ps *sply, int *temp) {
 	int i, kelvin, sum = 0, ret;
 
@@ -592,60 +632,44 @@ static int cpcap_batt_temp(struct cpcap_batt_ps *sply, int *temp) {
 
 static int cpcap_batt_counter(struct cpcap_batt_ps *sply) {
 	int i, volt_batt;
-	u32 cap = 0;
+	int cap = 0;
+	int plugged;
 
-	if (cpcap_batt_value(sply, CPCAP_ADC_BATTP, &volt_batt))
-		return battery_old_cap >= 0 ? battery_old_cap : 0;
+	if (cpcap_batt_voltage(sply, &volt_batt))
+		return sply->old_cap >= 0 ? sply->old_cap : 0;
 #ifdef BATTERY_DEBUG
-	printk("%s: batt_vol=%d\n",__func__, volt_batt);
+	printk("%s: batt_vol=%d\n", __func__, volt_batt);
 #endif
 
-	/* 
-	* Without battd calibration in recovery, raw ADC BATTP reads ~175mV low 
-	 * relative to CPCAP charge table voltages. Apply offset under own_charger_enabled.
-	 */
-	if (own_charger_enabled) {
-			volt_batt += 300;
-
-	if (sply->usb_state.online || sply->ac_state.online)
-			volt_batt -= 60;
-
+	/* Use the table limit so 99% is visible below 4190 mV. */
+	for (i = 0; i < ARRAY_SIZE(tbl); i++) {
+		if (volt_batt < tbl[i].volt_batt)
+			break;
+		cap = tbl[i].capacity;
 	}
-
-	/* Boundary checks */
-	if (volt_batt <= 3500) {
-		cap = 0;
-	} else if (volt_batt >= 4180) {
+	if (cap >= max_battery_level)
 		cap = 100;
-	} else {
-		/* Search table for matching voltage */
-		for (i = 0; i < ARRAY_SIZE(tbl); i++) {
-			if (tbl[i].capacity >= max_battery_level) {
-				cap = 100;
-				break;
-			}
-			if (volt_batt <= tbl[i].volt_batt) {
-				cap = tbl[i].capacity;
-				break;
-			}
-		}
-	}
 
-	/* Prevent capacity jumps from rising while unplugged (discharging) */
-	if (battery_old_cap == -1) {
-		battery_old_cap = cap;
-	} else if (cap > battery_old_cap && 
-		   !(sply->usb_state.online == 1 || sply->ac_state.online == 1)) {
-		/* Capacity went up, but we are NOT plugged in -> hold previous cap */
-		cap = battery_old_cap;
-#ifdef BATTERY_DEBUG
-		printk("%s: hold capacity at %d (raw cap was %d)\n", __func__, battery_old_cap, cap);
-#endif
+	plugged = cpcap_batt_charger_online(sply);
+	mutex_lock(&sply->lock);
+	if (sply->old_cap < 0) {
+		sply->old_cap = cap;
 	} else {
-		battery_old_cap = cap;
-	}
+		if (!plugged && cap > sply->old_cap) {
 #ifdef BATTERY_DEBUG
-	printk("%s: capacity=%d\n",__func__,cap);
+			printk("%s: hold capacity at %d (raw cap was %d)\n",
+			       __func__, sply->old_cap, cap);
+#endif
+			cap = sply->old_cap;
+		} else if (cap < sply->old_cap - 1) {
+			/* Limit a fall to 1% to reject one low sample. */
+			cap = sply->old_cap - 1;
+		}
+		sply->old_cap = cap;
+	}
+	mutex_unlock(&sply->lock);
+#ifdef BATTERY_DEBUG
+	printk("%s: capacity=%d\n", __func__, cap);
 #endif
 	return cap;
 }
@@ -831,6 +855,7 @@ static int cpcap_batt_probe(struct platform_device *pdev)
 	sply->usb_state.online = 0;
 	sply->usb_state.current_now = 0;
 	sply->usb_state.model = CPCAP_BATT_USB_MODEL_NONE;
+	sply->old_cap = -1;
 
 	sply->batt.properties = cpcap_batt_props;
 	sply->batt.num_properties = ARRAY_SIZE(cpcap_batt_props);
