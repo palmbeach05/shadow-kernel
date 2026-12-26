@@ -51,8 +51,11 @@
 //#define BATTERY_DEBUG
 #include "cpcap_charge_table.h"
 #define SAMPLING_RATE_MS	20000
-/* AD3 reads about 17 C high without battd slope calibration. */
-#define CPCAP_BATT_TEMP_OFFSET_TENTHS	170
+/* AD3 reads high without battd slope calibration. The charger state
+ * shifts the reading, so use a separate offset for each state.
+*/
+#define CPCAP_BATT_TEMP_OFFSET_PLUGGED_TENTHS	200
+#define CPCAP_BATT_TEMP_OFFSET_UNPLUGGED_TENTHS	240
 /* Clamp AD3 output and reported temperature to -40 C..90 C. */
 #define CPCAP_BATT_TEMP_MIN_TENTHS	(-400)
 #define CPCAP_BATT_TEMP_MAX_TENTHS	900
@@ -564,7 +567,18 @@ static int cpcap_batt_temp(struct cpcap_batt_ps *sply, int *temp) {
 	else if (*temp > CPCAP_BATT_TEMP_MAX_TENTHS)
 		*temp = CPCAP_BATT_TEMP_MAX_TENTHS;
 
-	*temp -= CPCAP_BATT_TEMP_OFFSET_TENTHS;
+	if (sply->usb_state.online == 1 || sply->ac_state.online == 1) {
+		*temp -= CPCAP_BATT_TEMP_OFFSET_PLUGGED_TENTHS;
+	} else {
+		unsigned short ints2 = 0;
+
+		if (!cpcap_regacc_read(sply->cpcap, CPCAP_REG_INTS2,
+						&ints2) &&
+			(ints2 & CPCAP_BIT_VBUSVLD_S))
+			*temp -= CPCAP_BATT_TEMP_OFFSET_PLUGGED_TENTHS;
+		else
+			*temp -= CPCAP_BATT_TEMP_OFFSET_UNPLUGGED_TENTHS;
+	}
 
 	if (*temp < CPCAP_BATT_TEMP_MIN_TENTHS)
 		*temp = CPCAP_BATT_TEMP_MIN_TENTHS;
