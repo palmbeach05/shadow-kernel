@@ -17,6 +17,7 @@
 #include <linux/err.h>
 #include <linux/omapfb.h>
 
+#include <plat/board-mapphone.h>
 #include <plat/display.h>
 #include <plat/gpio.h>
 #include <plat/mux.h>
@@ -44,12 +45,6 @@
 #ifndef CONFIG_PANEL_MAPPHONE_HDTV
 #error CONFIG_PANEL_MAPPHONE_HDTV must be defined for Mapphone to compile
 #endif
-//#ifndef CONFIG_OMAP2_DSS_DISPSW
-//#error CONFIG_OMAP2_DSS_DISPSW must be defined for Mapphone to compile
-//#endif
-//#ifndef CONFIG_HDMI_TDA19989
-//#error CONFIG_HDMI_TDA19989 must be defined for Mapphone to compile
-//#endif
 #ifndef CONFIG_USER_PANEL_DRIVER
 #error CONFIG_USER_PANEL_DRIVER must be defined for Mapphone to compile
 #endif
@@ -86,7 +81,6 @@ enum omap_dss_device_disp_intf {
 };
 
 struct regulator *display_regulator;
-static bool first_boot;
 
 static int mapphone_panel_enable(struct omap_dss_device *dssdev);
 static void mapphone_panel_disable(struct omap_dss_device *dssdev);
@@ -162,14 +156,10 @@ static int mapphone_panel_regulator(bool enable)
 static void mapphone_panel_reset(bool reset)
 {
 	if (reset) {
-		if (!first_boot) {
-			/* don't toggle reset line when the kernel is booting*/
-			gpio_set_value(mapphone_lcd_device.reset_gpio, 0);
-			msleep(5);
-			gpio_set_value(mapphone_lcd_device.reset_gpio, 1);
-			msleep(10);
-		} else
-			first_boot = false;
+		gpio_set_value(mapphone_lcd_device.reset_gpio, 0);
+		msleep(5);
+		gpio_set_value(mapphone_lcd_device.reset_gpio, 1);
+		msleep(10);
 	} else
 		gpio_set_value(mapphone_lcd_device.reset_gpio, 0);
 }
@@ -703,7 +693,12 @@ void __init mapphone_panel_init(void)
 	ret = gpio_request(mapphone_lcd_device.reset_gpio, "display reset");
 	if (ret) {
 		printk(KERN_ERR "failed to get display reset gpio\n");
-		goto failed_reset;
+		return;
+	}
+
+	if (!is_cdma_phone()) {
+		gpio_direction_output(mapphone_lcd_device.reset_gpio, 1);
+		mapphone_feature_hdmi = false;
 	}
 
 	if (mapphone_feature_hdmi) {
@@ -711,7 +706,7 @@ void __init mapphone_panel_init(void)
 							"HDMI-mux-enable");
 		if (ret) {
 			printk(KERN_ERR "Failed hdtv mux en gpio request\n");
-			goto failed_mux_en;
+			goto failed_reset;
 		}
 		gpio_direction_output(mapphone_hdtv_mux_en_gpio, 0);
 		gpio_set_value(mapphone_hdtv_mux_en_gpio, 0);
@@ -720,7 +715,7 @@ void __init mapphone_panel_init(void)
 							"HDMI-mux-select");
 		if (ret) {
 			printk(KERN_ERR "failed hdtv mux sel gpio request\n");
-			goto failed_mux_sel;
+			goto failed_mux_en;
 		}
 		gpio_direction_output(mapphone_hdtv_mux_sel_gpio, 0);
 		gpio_set_value(mapphone_hdtv_mux_sel_gpio, 0);
@@ -741,8 +736,6 @@ void __init mapphone_panel_init(void)
 
 	return;
 
-failed_mux_sel:
-	gpio_free(mapphone_hdtv_mux_sel_gpio);
 failed_mux_en:
 	gpio_free(mapphone_hdtv_mux_en_gpio);
 failed_reset:

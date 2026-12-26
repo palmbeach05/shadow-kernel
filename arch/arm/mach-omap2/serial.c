@@ -737,11 +737,18 @@ void __init omap_uart_set_uart0_padconf(int padconf)
 	uart0_padconf = padconf;
 }
 
+void __init omap_uart_disable_port(int port)
+{
+	if (port < 0 || port >= ARRAY_SIZE(serial_platform_data))
+		return;
+
+	serial_platform_data[port].disabled = 1;
+}
+
 void __init omap_serial_init(int wake_gpio_strobe,
 			     unsigned int wake_strobe_enable_mask)
 {
 	int i;
-	const struct omap_uart_config *info;
 	char name[16];
 
 	debugfs_create_file("fifo_idle_block_count", 0644, NULL, NULL, &fifo_idleblk_fops);
@@ -751,20 +758,13 @@ void __init omap_serial_init(int wake_gpio_strobe,
 	 * if not needed.
 	 */
 
-	info = omap_get_config(OMAP_TAG_UART, struct omap_uart_config);
-
-	if (info == NULL)
-		return;
-
 	for (i = 0; i < ARRAY_SIZE(omap_uart); i++) {
 		struct plat_serialomap_port *p = serial_platform_data + i;
 		struct omap_uart_state *uart = &omap_uart[i];
 		struct platform_device *pdev = uart_devices[i];
 
-		if (!(info->enabled_uarts & (1 << i))) {
-			p->disabled = 1;
+		if (p->disabled)
 			continue;
-		}
 
 		/*
 		 * Dynamically map the physical memory region for the UART.
@@ -793,8 +793,11 @@ void __init omap_serial_init(int wake_gpio_strobe,
 			uart->fck = NULL;
 		}
 
-		if (!uart->ick || !uart->fck)
-			continue;
+		/* FIXME: Remove this once the clkdev is ready */
+		if (!cpu_is_omap44xx()) {
+			if (!uart->ick || !uart->fck)
+				continue;
+		}
 
 		uart->num = i;
 		p->private_data = uart;

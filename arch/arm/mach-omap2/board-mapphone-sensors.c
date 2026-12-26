@@ -45,11 +45,6 @@
 #define MAPPHONE_PROX_INT_GPIO		180
 #define MAPPHONE_VIBRATOR_GPIO		181
 
-#define PROXIMITY_SFH7743		0
-#define PROXIMITY_ISL29030		1
-
-static u8 prox_sensor_type = PROXIMITY_SFH7743;
-
 /*
  * Vibe
  */
@@ -601,9 +596,10 @@ struct lis331dlh_platform_data mapphone_lis331dlh_data = {
 	.negate_z       = 0,
 };
 
-/* 
- * SFH7743 
+/*
+ * SFH7743
  */
+#ifdef CONFIG_INPUT_PROXIMITY_SFH7743
 static char *prox_get_pwr_supply(void)
 {
 	char *prox_regulator = "vsdio";
@@ -686,6 +682,7 @@ struct platform_device sfh7743_platform_device = {
 		.platform_data = &mapphone_sfh7743_data,
 	},
 };
+#endif /* CONFIG_INPUT_PROXIMITY_SFH7743 */
 
 
 /*
@@ -868,7 +865,7 @@ static void __init mapphone_akm8973_init(void)
 	omap_cfg_reg(AC3_34XX_GPIO175);
 }
 
-#ifdef CONFIG_ISL29003
+#ifdef CONFIG_INPUT_ALS_IR_ISL29030
 /*
  * ISL29030
  */
@@ -1097,10 +1094,10 @@ void __init mapphone_sensors_init(void)
 	mapphone_isl29030_init();
 #endif
 
-	if (prox_sensor_type == PROXIMITY_SFH7743) {
-		mapphone_sfh7743_init();
-		platform_device_register(&sfh7743_platform_device);
-	}
+#ifdef CONFIG_INPUT_PROXIMITY_SFH7743
+	mapphone_sfh7743_init();
+	platform_device_register(&sfh7743_platform_device);
+#endif
 
 	mapphone_bu52014hfv_init();
 
@@ -1115,7 +1112,6 @@ void __init mapphone_sensors_init(void)
 	if (mapphone_lvibrator_devtree()) {
 		if (linear_vib_only == 1)
 			vib_pwm_data.device_name = "vibrator";
-	if (mapphone_lvibrator_devtree())
 		platform_device_register(&mapphone_vib_pwm);
 	}
 	if (linear_vib_only == 0) {
