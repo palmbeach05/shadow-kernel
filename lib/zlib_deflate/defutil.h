@@ -1,11 +1,11 @@
 
 
 
-#define Assert(err, str) 
-#define Trace(dummy) 
-#define Tracev(dummy) 
-#define Tracecv(err, dummy) 
-#define Tracevv(dummy) 
+#define Assert(err, str)
+#define Trace(dummy)
+#define Tracev(dummy)
+#define Tracecv(err, dummy)
+#define Tracevv(dummy)
 
 
 
@@ -248,13 +248,13 @@ typedef struct deflate_workspace {
 } deflate_workspace;
 
 #define zlib_deflate_window_memsize(windowBits) \
-	(2 * (1 << (windowBits)) * sizeof(Byte))
+        (2 * (1 << (windowBits)) * sizeof(Byte))
 #define zlib_deflate_prev_memsize(windowBits) \
-	((1 << (windowBits)) * sizeof(Pos))
+        ((1 << (windowBits)) * sizeof(Pos))
 #define zlib_deflate_head_memsize(memLevel) \
-	((1 << ((memLevel)+7)) * sizeof(Pos))
+        ((1 << ((memLevel)+7)) * sizeof(Pos))
 #define zlib_deflate_overlay_memsize(memLevel) \
-	((1 << ((memLevel)+6)) * (sizeof(ush)+2))
+        ((1 << ((memLevel)+6)) * (sizeof(ush)+2))
 
 /* Output a byte on the stream.
  * IN assertion: there is enough room in pending_buf.
@@ -276,10 +276,10 @@ typedef struct deflate_workspace {
 void zlib_tr_init         (deflate_state *s);
 int  zlib_tr_tally        (deflate_state *s, unsigned dist, unsigned lc);
 void zlib_tr_flush_block  (deflate_state *s, char *buf, ulg stored_len,
-			   int eof);
+                           int eof);
 void zlib_tr_align        (deflate_state *s);
 void zlib_tr_stored_block (deflate_state *s, char *buf, ulg stored_len,
-			   int eof);
+                           int eof);
 void zlib_tr_stored_type_only (deflate_state *);
 
 
@@ -298,7 +298,7 @@ void zlib_tr_stored_type_only (deflate_state *);
  * IN assertion: 1 <= len <= 15
  */
 static inline unsigned bi_reverse(unsigned code, /* the value to invert */
-				  int len)       /* its bit length */
+                                  int len)       /* its bit length */
 {
     register unsigned res = 0;
     do {
