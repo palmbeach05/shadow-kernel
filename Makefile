@@ -332,12 +332,13 @@ CHECK		= sparse
 
 CHECKFLAGS     := -D__linux__ -Dlinux -D__STDC__ -Dunix -D__unix__ \
 		  -Wbitwise -Wno-return-void $(CF)
-MODFLAGS	= -DMODULE -mfpu=neon -mcpu=cortex-a8 -Os #-mno-unaligned-access
+UNALIGNED_ACCESS_FLAG := $(call cc-option,-mno-unaligned-access,)
+MODFLAGS	= -DMODULE -mfpu=neon -mcpu=cortex-a8 -Os $(UNALIGNED_ACCESS_FLAG)
 CFLAGS_MODULE   = $(MODFLAGS)
 AFLAGS_MODULE   = $(MODFLAGS) 
 LDFLAGS_MODULE  = -T $(srctree)/scripts/module-common.lds
-CFLAGS_KERNEL	= -mfpu=neon -mcpu=cortex-a8 -Os #-mno-unaligned-access
-AFLAGS_KERNEL	= -mfpu=neon -mcpu=cortex-a8 -Os #-mno-unaligned-access
+CFLAGS_KERNEL	= -mfpu=neon -mcpu=cortex-a8 -Os $(UNALIGNED_ACCESS_FLAG)
+AFLAGS_KERNEL	= -mfpu=neon -mcpu=cortex-a8 -Os $(UNALIGNED_ACCESS_FLAG)
 CFLAGS_GCOV	= -fprofile-arcs -ftest-coverage -Os -mcpu=cortex-a8
 
 
