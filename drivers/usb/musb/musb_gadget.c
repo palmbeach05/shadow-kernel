@@ -1594,6 +1594,7 @@ static void musb_cpcap_event(struct musb *musb, unsigned char event)
 		musb_stop(musb);			
 		musb_g_reset(musb);
 		cpcap_otg = false;
+		cpcap_usb = false;
 		return;
 
 	} else if ((event == 2) && !cpcap_otg) {
@@ -1616,11 +1617,16 @@ static void musb_cpcap_event(struct musb *musb, unsigned char event)
 		musb_pullup2(musb, 1);
 		musb_start(musb);
 		cpcap_otg = true;
+		cpcap_usb = false;
 		return;
 
 	} else if (!cpcap_otg) {
+		bool was_usb = cpcap_usb;
+
 		cpcap_usb = (event == 1);
-		musb_pullup(musb,1);
+		if (cpcap_usb && !was_usb)
+			musb_start(musb);
+		musb_pullup(musb, 1);
 	}
 }
 

@@ -144,7 +144,8 @@ int hci_tty_open(struct inode *inod, struct file *file)
 	unsigned long timeleft;
 	struct ti_st *hst;
 
-	pr_info("inside %s (%p, %p)\n", __func__, inod, file);
+	pr_info("%s by %s[%d] (%p, %p)\n", __func__, current->comm,
+			task_pid_nr(current), inod, file);
 
 	hst = kzalloc(sizeof(*hst), GFP_KERNEL);
 	if (!hst)
@@ -152,6 +153,9 @@ int hci_tty_open(struct inode *inod, struct file *file)
 
 	err = st_claim_bt_channels(ST_BT_OWNER_HCI_TTY);
 	if (err) {
+		pr_err("open by %s[%d] rejected: BT channels unavailable "
+				"(%d)\n", current->comm,
+				task_pid_nr(current), err);
 		kfree(hst);
 		return err;
 	}
@@ -188,7 +192,9 @@ int hci_tty_open(struct inode *inod, struct file *file)
 		}
 
 		if (err != -EINPROGRESS) {
-			pr_err("st_register failed %d\n", err);
+			pr_err("st_register chnl %d failed %d (%s[%d])\n",
+					ti_st_proto[i].chnl_id, err,
+					current->comm, task_pid_nr(current));
 			/* this channel is not registered - don't unregister */
 			--i;
 			goto unreg;
@@ -220,6 +226,8 @@ int hci_tty_open(struct inode *inod, struct file *file)
 		}
 	}
 
+	pr_info("open by %s[%d] completed\n", current->comm,
+			task_pid_nr(current));
 	return 0;
 
 unreg:
@@ -230,8 +238,12 @@ unreg:
 		}
 
 	kfree(hst);
-	st_release_bt_channels(ST_BT_OWNER_HCI_TTY);
+	if (st_release_bt_channels(ST_BT_OWNER_HCI_TTY))
+		pr_err("release by %s[%d] refused after failed open\n",
+				current->comm, task_pid_nr(current));
 
+	pr_err("open by %s[%d] failed: %d\n", current->comm,
+			task_pid_nr(current), err);
 	return err;
 }
 
@@ -249,7 +261,8 @@ int hci_tty_release(struct inode *inod, struct file *file)
 	int err = 0, i;
 	struct ti_st *hst = file->private_data;
 
-	pr_info("inside %s (%p, %p)\n", __func__, inod, file);
+	pr_info("%s by %s[%d] (%p, %p)\n", __func__, current->comm,
+			task_pid_nr(current), inod, file);
 
 	for (i = 0; i < MAX_BT_CHNL_IDS; i++) {
 		int unreg_err = st_unregister(&ti_st_proto[i]);
@@ -265,8 +278,11 @@ int hci_tty_release(struct inode *inod, struct file *file)
 	hst->st_write = NULL;
 	skb_queue_purge(&hst->rx_list);
 	kfree(hst);
-	if (st_release_bt_channels(ST_BT_OWNER_HCI_TTY) && !err)
+	if (st_release_bt_channels(ST_BT_OWNER_HCI_TTY) && !err) {
+		pr_err("release by %s[%d] refused; not BT owner\n",
+				current->comm, task_pid_nr(current));
 		err = -EINVAL;
+	}
 	return err;
 }
 

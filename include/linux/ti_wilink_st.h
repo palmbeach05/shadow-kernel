@@ -136,6 +136,9 @@ extern long st_release_bt_channels(enum st_bt_owner owner);
  *	more data to send.
  * @list: the list of protocols registered, only MAX can exist, one protocol
  *	can register only once.
+ * @secondary: optional second protocol per channel, so a user-space HCI
+ *	frontend (hci_tty) and the kernel one (btwilink) can both use the
+ *	Bluetooth channels; received packets are copied to both.
  * @rx_state: states to be maintained inside st's tty receive
  * @rx_count: count to be maintained inside st's tty receieve
  * @rx_skb: the skb where all data for a protocol gets accumulated,
@@ -173,6 +176,8 @@ struct st_data_s {
 	spinlock_t lock;
 	unsigned char	protos_registered;
 	enum st_bt_owner bt_owner;
+	enum st_bt_owner bt_owner2;
+	struct st_proto_s *secondary[ST_MAX_CHANNELS];
 	unsigned char fm_users;
 	unsigned long ll_state;
 	void *kim_data;

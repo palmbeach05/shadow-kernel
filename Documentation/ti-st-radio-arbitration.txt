@@ -1,23 +1,24 @@
-TI Shared Transport Bluetooth/FM arbitration manual checks
-==========================================================
+TI Shared Transport Bluetooth/FM sharing manual checks
+=====================================================
 
 Run these checks on hardware with the FM service and Bluetooth vendor library
-integrated. The kernel checks are a final safeguard; they do not replace
-userspace arbitration before FM service binding or /dev/hci_tty opening.
+integrated. The kernel allows the kernel btwilink and user-space hci_tty
+frontends to share the Bluetooth channels, so Bluetooth and FM radio through
+/dev/hci_tty can be active at the same time. The kernel still keeps one owner
+per frontend and rejects duplicate or conflicting opens.
 
 1. Both radios off: start FM, stop FM, start Bluetooth, stop Bluetooth.
    Each start must succeed and the next start must see an idle controller.
-2. Bluetooth to FM: while Bluetooth is starting or active, request FM.
-   FM must fail without binding its service; after Bluetooth shutdown
-   completes, FM must start successfully.
-3. FM to Bluetooth: while FM is starting or active, request Bluetooth.
-   Bluetooth must fail without opening /dev/hci_tty; after FM shutdown
-   completes, Bluetooth must start successfully.
-4. Repeated starts: request either radio twice and request the other radio
-   concurrently. No second claimant may take ownership or disrupt the
-   first radio. The kernel should return -EBUSY for the conflicting radio.
-5. Failed startup recovery: cause FM or Bluetooth initialization to fail.
+2. Bluetooth to FM: while Bluetooth is active, open /dev/hci_tty and start FM.
+   The hci_tty open must succeed and Bluetooth must stay active.
+3. FM to Bluetooth: while FM is active through /dev/hci_tty, start Bluetooth.
+   Bluetooth must start and FM must stay active.
+4. Stop one frontend: close Bluetooth while FM stays open, then close FM.
+   Repeat with FM closed first. The remaining frontend must keep working.
+5. Duplicate opens: request either frontend twice. The second request must be
+   rejected with -EALREADY or -EBUSY and must not disturb the first frontend.
+6. Failed startup recovery: cause FM or Bluetooth initialization to fail.
    Verify that its claim is cleared and the other radio can then start.
    Also verify that a rejected startup does not clear the first owner's
    claim. Check kernel logs for rejected FM channel registration or
-   Bluetooth channel claims if a userspace caller bypasses arbitration.
+   Bluetooth channel claims if a userspace caller bypasses sharing checks.

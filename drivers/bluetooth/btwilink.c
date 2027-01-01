@@ -27,6 +27,7 @@
 #include <net/bluetooth/hci_core.h>
 #include <net/bluetooth/hci.h>
 
+#include <linux/sched.h>
 #include <linux/ti_wilink_st.h>
 
 /* Bluetooth Driver Version */
@@ -153,13 +154,23 @@ static int ti_st_open(struct hci_dev *hdev)
 
 	BT_DBG("%s %p", hdev->name, hdev);
 
-	if (test_and_set_bit(HCI_RUNNING, &hdev->flags))
+	pr_info("btwilink: open by %s[%d] for %s\n", current->comm,
+			task_pid_nr(current), hdev->name);
+
+	if (test_and_set_bit(HCI_RUNNING, &hdev->flags)) {
+		pr_err("btwilink: open by %s[%d] rejected: %s already "
+				"running\n", current->comm,
+				task_pid_nr(current), hdev->name);
 		return -EBUSY;
+	}
 
 	/* provide contexts for callbacks from ST */
 	hst = hdev->driver_data;
 	err = st_claim_bt_channels(ST_BT_OWNER_BTWILINK);
 	if (err) {
+		pr_err("btwilink: open by %s[%d] rejected: BT channels "
+				"unavailable (%d)\n", current->comm,
+				task_pid_nr(current), err);
 		clear_bit(HCI_RUNNING, &hdev->flags);
 		return err;
 	}
@@ -186,7 +197,9 @@ static int ti_st_open(struct hci_dev *hdev)
 		}
 
 		if (err != -EINPROGRESS) {
-			BT_ERR("st_register failed %d", err);
+			BT_ERR("st_register chnl %d failed %d (%s[%d])",
+			       ti_st_proto[i].chnl_id, err,
+			       current->comm, task_pid_nr(current));
 			goto unreg;
 		}
 		registered++;
@@ -224,6 +237,8 @@ done:
 			goto unreg;
 		}
 	}
+	pr_info("btwilink: open by %s[%d] completed\n", current->comm,
+			task_pid_nr(current));
 	return 0;
 
 unreg:
@@ -236,8 +251,12 @@ unreg:
 		}
 	}
 	hst->st_write = NULL;
-	st_release_bt_channels(ST_BT_OWNER_BTWILINK);
+	if (st_release_bt_channels(ST_BT_OWNER_BTWILINK))
+		BT_ERR("release refused after failed open (%s[%d])",
+		       current->comm, task_pid_nr(current));
 	clear_bit(HCI_RUNNING, &hdev->flags);
+	pr_err("btwilink: open by %s[%d] failed: %d\n", current->comm,
+			task_pid_nr(current), err);
 	return err;
 }
 
@@ -246,6 +265,9 @@ static int ti_st_close(struct hci_dev *hdev)
 {
 	int err = 0, i;
 	struct ti_st *hst = hdev->driver_data;
+
+	pr_info("btwilink: close by %s[%d] for %s\n", current->comm,
+			task_pid_nr(current), hdev->name);
 
 	if (!test_and_clear_bit(HCI_RUNNING, &hdev->flags))
 		return 0;
@@ -262,8 +284,11 @@ static int ti_st_close(struct hci_dev *hdev)
 	}
 
 	hst->st_write = NULL;
-	if (st_release_bt_channels(ST_BT_OWNER_BTWILINK) && !err)
+	if (st_release_bt_channels(ST_BT_OWNER_BTWILINK) && !err) {
+		BT_ERR("release refused; not BT owner (%s[%d])",
+		       current->comm, task_pid_nr(current));
 		err = -EINVAL;
+	}
 
 	return err;
 }
